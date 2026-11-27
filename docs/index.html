@@ -113,6 +113,11 @@
   .paycard .cp{padding:7px 12px;border-radius:10px;background:rgba(255,255,255,.18);color:#fff;font-weight:600;font-size:13px;white-space:nowrap}
   .paycard .amt{margin-top:10px;font-size:14px}
   .hint{font-size:13px;color:var(--muted);margin-top:8px;text-align:left}
+  .rc{display:flex;align-items:center;gap:10px;margin-top:10px;padding:10px 12px;border-radius:14px;background:#d9eee3;color:var(--green);font-weight:600;font-size:14px}
+  .rc img{width:44px;height:44px;border-radius:8px;object-fit:cover}
+  .rc span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .rc button{color:var(--green);font-weight:700;font-size:13px;text-decoration:underline}
+  .btn.need{background:var(--wine)}
   .ord .btn{margin-top:8px;padding:10px;font-size:14px}
   .done-v{text-align:center;padding:40px 20px}
   .done-v .big{font-size:64px}
@@ -220,7 +225,9 @@ const I18N = {
     f_receive: "Получение", delivery: "Доставка", pickup: "Самовывоз", f_address: "Адрес",
     ph_address: "Улица, дом, подъезд, ориентир", geo_btn: "📍 Гео", f_payment: "Оплата", cash: "Наличными", card: "На карту",
     card_lbl: "Перевод на карту", copy: "Копировать", copied: "✅ Номер карты скопирован", to_pay: "К оплате: <b>{s}</b>",
-    card_hint: "Оформите заказ, переведите сумму на эту карту и прикрепите чек. Менеджер проверит поступление денег и подтвердит заказ.",
+    card_hint: "1. Переведите сумму на эту карту.<br>2. Прикрепите чек — скриншот перевода.<br>3. Нажмите «Заказать». Менеджер проверит поступление денег и подтвердит заказ.",
+    rc_attached: "Чек прикреплён", rc_change: "Заменить", btn_need_rc: "📎 Прикрепить чек об оплате",
+    e_receipt: "Сначала прикрепите чек об оплате", receipt_done: "Чек отправлен вместе с заказом. Менеджер проверит поступление денег и подтвердит заказ — ответ придёт в чат с ботом.",
     pay_title: "Заказ №{id} оформлен!", pay_text: "Осталось оплатить: переведите <b>{s}</b> на карту и прикрепите чек (скриншот перевода).",
     attach: "📎 Прикрепить чек", attach_more: "📎 Отправить другой чек", uploading: "Отправляем чек…",
     receipt_sent: "✅ Чек отправлен! Менеджер проверит оплату — ответ придёт в чат с ботом.",
@@ -251,7 +258,9 @@ const I18N = {
     f_receive: "Olish usuli", delivery: "Yetkazib berish", pickup: "Olib ketish", f_address: "Manzil",
     ph_address: "Ko'cha, uy, podyezd, mo'ljal", geo_btn: "📍 Geo", f_payment: "To'lov", cash: "Naqd", card: "Kartaga",
     card_lbl: "Kartaga o'tkazma", copy: "Nusxalash", copied: "✅ Karta raqami nusxalandi", to_pay: "To'lov: <b>{s}</b>",
-    card_hint: "Buyurtma bering, summani shu kartaga o'tkazing va chekni biriktiring. Menejer pul tushganini tekshirib, buyurtmani tasdiqlaydi.",
+    card_hint: "1. Summani shu kartaga o'tkazing.<br>2. Chekni — o'tkazma skrinshotini biriktiring.<br>3. «Buyurtma» tugmasini bosing. Menejer pul tushganini tekshirib, buyurtmani tasdiqlaydi.",
+    rc_attached: "Chek biriktirildi", rc_change: "Almashtirish", btn_need_rc: "📎 To'lov chekini biriktirish",
+    e_receipt: "Avval to'lov chekini biriktiring", receipt_done: "Chek buyurtma bilan birga yuborildi. Menejer pul tushganini tekshirib, buyurtmani tasdiqlaydi — javob bot chatiga keladi.",
     pay_title: "№{id} buyurtma rasmiylashtirildi!", pay_text: "To'lov qoldi: <b>{s}</b> ni kartaga o'tkazing va chekni (o'tkazma skrinshotini) biriktiring.",
     attach: "📎 Chekni biriktirish", attach_more: "📎 Boshqa chek yuborish", uploading: "Chek yuborilmoqda…",
     receipt_sent: "✅ Chek yuborildi! Menejer to'lovni tekshiradi — javob bot chatiga keladi.",
@@ -310,7 +319,7 @@ let MENU = {hotdogs: [], toppings: []};
 let DOG = {}, TOP = {};
 let cart = JSON.parse(localStorage.getItem("maison_cart") || "[]");
 let view = "menu", sheetState = null, sending = false, lastOrder = null, uploading = false;
-const form = {delivery: true, payment: "cash", location: null};
+const form = {delivery: true, payment: "cash", location: null, receipt: null, receiptUrl: null};
 
 if (tg) {
   tg.ready(); tg.expand();
@@ -334,7 +343,8 @@ const count = () => cart.reduce((s, e) => s + e.qty, 0);
 const API_BASE = "https://maison-bot.maison-bot.workers.dev";
 
 async function api(path, opts = {}) {
-  const r = await fetch(API_BASE + path, {...opts, headers: {"Content-Type": "application/json", "X-Init-Data": tg ? tg.initData : "", "X-Lang": lang, ...(opts.headers || {})}});
+  const base = opts.body instanceof FormData ? {} : {"Content-Type": "application/json"};
+  const r = await fetch(API_BASE + path, {...opts, headers: {...base, "X-Init-Data": tg ? tg.initData : "", "X-Lang": lang, ...(opts.headers || {})}});
   const txt = await r.text();
   let data; try { data = JSON.parse(txt); } catch (e) { data = {error: txt}; }
   if (!r.ok) throw new Error(data.error || "Error " + r.status);
@@ -451,8 +461,14 @@ function renderCheckout() {
   const card = form.payment === "card" && MENU.card;
   $("cardBlock").classList.toggle("hidden", !card);
   if (card) {
-    $("cardBlock").innerHTML = cardHtml(total()) + `<div class="hint">${L("card_hint")}</div>`;
+    const r = form.receipt;
+    $("cardBlock").innerHTML = cardHtml(total()) + `<div class="hint">${L("card_hint")}</div>` + (r
+      ? `<div class="rc">${form.receiptUrl ? `<img src="${form.receiptUrl}" alt="">` : "📄"}<span>✅ ${L("rc_attached")}</span>
+          <button type="button" id="rcChange">${L("rc_change")}</button></div>`
+      : `<br><button class="btn need" type="button" id="rcPick">${L("btn_need_rc")}</button>`);
     bindCopy($("cardBlock"));
+    if ($("rcPick")) $("rcPick").onclick = () => pickReceipt("checkout");
+    if ($("rcChange")) $("rcChange").onclick = () => pickReceipt("checkout");
   }
 }
 
@@ -486,6 +502,19 @@ $("fileRc").onchange = async () => {
   const f = $("fileRc").files[0];
   if (!f || !receiptFor) return;
   const id = receiptFor;
+  if (id === "checkout") {
+    const file = await shrink(f);
+    if (!/^image\/|^application\/pdf$/.test(file.type) || file.size > 10 * 1024 * 1024) {
+      try { tg.HapticFeedback.notificationOccurred("error"); } catch (x) {}
+      return toast("⚠️ " + L("e_file"));
+    }
+    if (form.receiptUrl) URL.revokeObjectURL(form.receiptUrl);
+    form.receipt = file; form.receiptUrl = file.type.startsWith("image/") ? URL.createObjectURL(file) : null;
+    try { tg.HapticFeedback.notificationOccurred("success"); } catch (x) {}
+    $("coErr").textContent = "";
+    renderCheckout(); updateButtons();
+    return;
+  }
   try {
     const file = await shrink(f);
     if (!/^image\/|^application\/pdf$/.test(file.type) || file.size > 10 * 1024 * 1024) throw new Error(L("e_file"));
@@ -522,8 +551,9 @@ function shrink(f) {
 function renderDone() {
   if (!lastOrder) return;
   const o = lastOrder, pay = o.status === "pay_wait" && MENU.card;
-  $("doneTitle").textContent = L(pay ? "pay_title" : "done_title", {id: o.id});
-  $("doneText").innerHTML = pay ? (o.sent ? L("receipt_sent") : L("pay_text", {s: fmt(o.total)})) : L("done_text");
+  $("doneTitle").textContent = L(pay || o.status === "pay_check" ? "pay_title" : "done_title", {id: o.id});
+  $("doneText").innerHTML = o.status === "pay_check" ? L("receipt_done")
+    : pay ? (o.sent ? L("receipt_sent") : L("pay_text", {s: fmt(o.total)})) : L("done_text");
   $("payBox").innerHTML = pay ? cardHtml(o.total) +
     `<br><button class="btn" id="btnRc" ${uploading ? "disabled" : ""}>${uploading ? L("uploading") : L(o.sent ? "attach_more" : "attach")}</button>
      <div class="hint" style="text-align:center">${L("receipt_alt")}</div>` : "";
@@ -536,7 +566,7 @@ function bindSeg(id, set) {
   });
 }
 bindSeg("segDelivery", v => form.delivery = v === "1");
-bindSeg("segPay", v => form.payment = v);
+bindSeg("segPay", v => { form.payment = v; updateButtons(); });
 
 const saved = JSON.parse(localStorage.getItem("maison_form") || "{}");
 $("fName").value = saved.name || (tg && tg.initDataUnsafe.user ? tg.initDataUnsafe.user.first_name || "" : "");
@@ -578,15 +608,26 @@ async function submitOrder() {
   if (!name) return err(L("e_name"));
   if (phone.replace(/\D/g, "").length < 9) return err(L("e_phone"));
   if (form.delivery && !address && !form.location) return err(L("e_address"));
+  const byCard = form.payment === "card" && MENU.card;
+  if (byCard && !form.receipt) { err(L("e_receipt")); $("cardBlock").scrollIntoView({behavior: "smooth", block: "center"}); return; }
   if (!inTg) return err(L("e_not_tg"));
   $("coErr").textContent = "";
   localStorage.setItem("maison_form", JSON.stringify({name, phone, address}));
   sending = true; updateButtons();
   try {
-    const r = await api("/api/order", {method: "POST", body: JSON.stringify({
+    const order = JSON.stringify({
       initData: tg.initData, lang, name, phone, address, delivery: form.delivery, location: form.location,
-      payment: form.payment, comment: $("fComment").value.trim(), items: cart,
-    })});
+      payment: byCard ? "card" : "cash", comment: $("fComment").value.trim(), items: cart,
+    });
+    let body = order;
+    if (byCard) {
+      body = new FormData();
+      body.append("order", order);
+      body.append("receipt", form.receipt, form.receipt.name || "receipt");
+    }
+    const r = await api("/api/order", {method: "POST", body});
+    if (form.receiptUrl) URL.revokeObjectURL(form.receiptUrl);
+    form.receipt = null; form.receiptUrl = null;
     cart = []; saveCart(); $("fComment").value = ""; form.location = null; $("geoOk").classList.add("hidden");
     lastOrder = {id: r.id, total: r.total, status: r.status, sent: false};
     try { tg.HapticFeedback.notificationOccurred("success"); } catch (e) {}
@@ -643,12 +684,16 @@ function onBack() {
   go(view === "checkout" ? "cart" : "menu");
 }
 
+const needReceipt = () => form.payment === "card" && !!MENU.card && !form.receipt;
 function updateButtons() {
   let text = "", show = true;
   if (sheetState) text = sheetBtn();
   else if (view === "menu") { text = L("btn_cart", {n: count(), s: fmt(total())}); show = cart.length > 0; }
   else if (view === "cart") { text = L("btn_checkout"); show = cart.length > 0; }
-  else if (view === "checkout") { text = sending ? L("btn_sending") : L("btn_order", {s: fmt(total())}); show = cart.length > 0; }
+  else if (view === "checkout") {
+    text = sending ? L("btn_sending") : needReceipt() ? L("e_receipt") + " ↑" : L("btn_order", {s: fmt(total())});
+    show = cart.length > 0;
+  }
   else if (view === "done") text = L("btn_back_menu");
   else show = false;
 

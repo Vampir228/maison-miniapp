@@ -3,9 +3,10 @@
 //  POST /tg-webhook   — обновления от Telegram (защищено секретом WEBHOOK_SECRET)
 //  POST /setup        — один раз после деплоя: webhook, команды, кнопка «Меню» (тот же секрет в заголовке)
 //  GET  /api/menu     — меню для приложения
-//  POST /api/order    — новый заказ (проверяется подпись Telegram initData)
+//  POST /api/order    — новый заказ (проверяется подпись Telegram initData); при оплате картой — multipart с чеком
 //  GET  /api/orders   — заказы текущего клиента
-//  POST /api/receipt?id=N — чек об оплате переводом (тело — файл картинки или PDF)
+//  POST /api/receipt?id=N — повторный чек, если менеджер не нашёл оплату (тело — файл картинки или PDF)
+//  /stats в боте      — статистика продаж (только для админов)
 //
 // Секреты (wrangler secret put): BOT_TOKEN, WEBHOOK_SECRET, ADMIN_IDS,
 //   CARD_NUMBER и CARD_HOLDER — карта для оплаты переводом (не заданы — оплата картой скрыта).
@@ -74,12 +75,10 @@ async function tgForm(env, method, fields, fileField, file, filename) {
 }
 
 const cardInfo = env => env.CARD_NUMBER ? { number: String(env.CARD_NUMBER).trim(), holder: String(env.CARD_HOLDER || "").trim() } : null;
-const payInfo = (env, o) => {
-  const c = cardInfo(env);
-  return c ? t(o.lang, "pay_info", { total: fmt(o.total, o.lang), number: esc(c.number), holder: esc(c.holder) }) : "";
-};
 
 async function tg(env, method, payload) {
+  if (env.DEBUG_TG && payload.text) console.log(`[tg ${method}]
+${payload.text}`); // только для локальной проверки
   const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -195,6 +194,9 @@ async function handleUpdate(env, update) {
       return tg(env, "sendPhoto", { chat_id, photo: `${env.WEBAPP_URL.replace(/\/$/, "")}/img/welcome.jpg`,
         parse_mode: "HTML", ...startView(env, user, lang) });
     }
+    if (cmd === "/stats" && adminIds(env).includes(user.id)) {
+      return tg(env, "sendMessage", { chat_id, parse_mode: "HTML", ...(await statsView(env, "today")) });
+    }
     if (cmd === "/myid") {
       return tg(env, "sendMessage", { chat_id, parse_mode: "HTML", text: `Ваш Telegram ID: <code>${user.id}</code>` });
     }
@@ -228,6 +230,13 @@ async function handleUpdate(env, update) {
         menu_button: { type: "web_app", text: t(lang, "menu_btn"), web_app: { url: appUrl(env, lang) } } });
     }
     if (data.startsWith("adm:")) return adminAction(env, cb);
+    if (data.startsWith("st:")) {
+      if (!adminIds(env).includes(user.id)) return tg(env, "answerCallbackQuery", { callback_query_id: cb.id, text: "Нет доступа", show_alert: true });
+      await tg(env, "answerCallbackQuery", { callback_query_id: cb.id });
+      if (cb.message) await tg(env, "editMessageText", { chat_id: cb.message.chat.id, message_id: cb.message.message_id,
+        parse_mode: "HTML", ...(await statsView(env, data.slice(3))) });
+      return;
+    }
     return tg(env, "answerCallbackQuery", { callback_query_id: cb.id });
   }
 }
@@ -312,6 +321,22 @@ function receiptFromChat(env, id, msg) {
     chat_id: aid, from_chat_id: msg.chat.id, message_id: msg.message_id, caption, parse_mode: "HTML", reply_markup }));
 }
 
+/** Проверяет файл чека: картинка или PDF до 10 МБ. */
+function receiptFile(buf, type, lang) {
+  type = String(type || "").split(";")[0].trim().toLowerCase();
+  const isPhoto = ["image/jpeg", "image/png", "image/webp"].includes(type);
+  if (!isPhoto && !type.startsWith("image/") && type !== "application/pdf") throw new ApiError(t(lang, "e_file"));
+  if (!buf.byteLength || buf.byteLength > 10 * 1024 * 1024) throw new ApiError(t(lang, "e_file"));
+  const ext = type === "application/pdf" ? "pdf" : (type.split("/")[1] || "jpg").replace(/[^a-z0-9]/g, "");
+  return { file: new Blob([buf], { type }), isPhoto, ext };
+}
+
+function sendReceipt(env, rc, id, fields) {
+  return rc.isPhoto
+    ? tgForm(env, "sendPhoto", fields, "photo", rc.file, `receipt_${id}.${rc.ext}`)
+    : tgForm(env, "sendDocument", fields, "document", rc.file, `receipt_${id}.${rc.ext}`);
+}
+
 async function apiReceipt(request, env, url) {
   const lang = normLang(request.headers.get("X-Lang"));
   const user = await authUser(env, request.headers.get("X-Init-Data"), lang);
@@ -319,16 +344,9 @@ async function apiReceipt(request, env, url) {
   const row = await env.DB.prepare("SELECT user_id, status FROM orders WHERE id = ?").bind(id || 0).first();
   if (!row || row.user_id !== user.id) throw new ApiError(t(lang, "e_order"), 404);
   if (!["pay_wait", "pay_check"].includes(row.status)) throw new ApiError(t(lang, "e_not_wait"), 409);
-  const type = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
-  const isPhoto = ["image/jpeg", "image/png", "image/webp"].includes(type);
-  if (!isPhoto && !type.startsWith("image/") && type !== "application/pdf") throw new ApiError(t(lang, "e_file"));
-  const buf = await request.arrayBuffer();
-  if (!buf.byteLength || buf.byteLength > 10 * 1024 * 1024) throw new ApiError(t(lang, "e_file"));
-  const file = new Blob([buf], { type });
-  const ext = type === "application/pdf" ? "pdf" : (type.split("/")[1] || "jpg").replace(/[^a-z0-9]/g, "");
-  const ok = await deliverReceipt(env, id, (aid, caption, reply_markup) => isPhoto
-    ? tgForm(env, "sendPhoto", { chat_id: aid, caption, parse_mode: "HTML", reply_markup }, "photo", file, `receipt_${id}.${ext}`)
-    : tgForm(env, "sendDocument", { chat_id: aid, caption, parse_mode: "HTML", reply_markup }, "document", file, `receipt_${id}.${ext}`));
+  const rc = receiptFile(await request.arrayBuffer(), request.headers.get("Content-Type"), lang);
+  const ok = await deliverReceipt(env, id, (aid, caption, reply_markup) =>
+    sendReceipt(env, rc, id, { chat_id: aid, caption, parse_mode: "HTML", reply_markup }));
   if (!ok) throw new ApiError(t(lang, "e_not_wait"), 409);
   return json({ ok: true, status: "pay_check" });
 }
@@ -398,6 +416,7 @@ function cleanItems(raw, lang) {
     if (same) same.qty = Math.min(50, same.qty + qty);
     else items.push({ item: e.item, qty, top });
   }
+  for (const e of items) e.price = unitPrice(e.item, e.top); // цена на момент заказа — для статистики
   return items;
 }
 
@@ -408,8 +427,16 @@ function cleanPhone(raw, lang) {
 }
 
 async function apiOrder(request, env, ctx) {
-  let body;
-  try { body = await request.json(); } catch { throw new ApiError(t("ru", "e_bad")); }
+  let body, upload = null;
+  try {
+    if ((request.headers.get("Content-Type") || "").toLowerCase().startsWith("multipart/form-data")) {
+      const fd = await request.formData();
+      body = JSON.parse(fd.get("order") || "null");
+      const f = fd.get("receipt");
+      if (f && typeof f === "object") upload = f;
+    } else body = await request.json();
+  } catch { throw new ApiError(t("ru", "e_bad")); }
+  if (!body || typeof body !== "object") throw new ApiError(t("ru", "e_bad"));
   const lang = normLang(body.lang);
   const user = await authUser(env, body.initData, lang);
 
@@ -436,17 +463,24 @@ async function apiOrder(request, env, ctx) {
     lang,
     admin_msgs: [],
   };
+  // при оплате картой заказ принимается только вместе с чеком
+  let rc = null;
+  if (o.payment_key === "card") {
+    if (!upload) throw new ApiError(t(lang, "e_receipt"));
+    rc = receiptFile(await upload.arrayBuffer(), upload.type, lang);
+  }
   const created = nowTashkent();
-  const status = o.payment_key === "card" ? "pay_wait" : "new";
+  const status = rc ? "pay_check" : "new";
   const row = await env.DB.prepare("INSERT INTO orders (user_id, status, created, data) VALUES (?, ?, ?, ?) RETURNING id")
     .bind(user.id, status, created, JSON.stringify(o)).first();
   Object.assign(o, { id: row.id, user_id: user.id, status, created });
   await setLang(env, user.id, lang);
-  ctx.waitUntil(dispatchOrder(env, o).catch(e => console.error("dispatch failed", e.stack || e)));
+  ctx.waitUntil(dispatchOrder(env, o, rc).catch(e => console.error("dispatch failed", e.stack || e)));
   return json({ id: o.id, total: o.total, status });
 }
 
-async function dispatchOrder(env, o) {
+async function dispatchOrder(env, o, rc = null) {
+  o.receipt_msgs = [];
   for (const aid of adminIds(env)) {
     const m = await tg(env, "sendMessage", { chat_id: aid, text: orderText(o, true), parse_mode: "HTML",
       disable_web_page_preview: true, reply_markup: adminKb(o) });
@@ -454,13 +488,18 @@ async function dispatchOrder(env, o) {
       o.admin_msgs.push([aid, m.result.message_id]);
       if (o.location) await tg(env, "sendLocation", { chat_id: aid, latitude: o.location[0], longitude: o.location[1],
         reply_parameters: { message_id: m.result.message_id } });
+      if (rc) {
+        const r = await sendReceipt(env, rc, o.id, { chat_id: aid, caption: receiptCaption(o), parse_mode: "HTML",
+          reply_markup: adminKb(o), reply_parameters: { message_id: m.result.message_id } });
+        if (r.ok) o.receipt_msgs.push([aid, r.result.message_id]);
+      }
     }
   }
   if (!o.admin_msgs.length) console.warn(`Заказ №${o.id} никому не доставлен — проверьте ADMIN_IDS`);
   const { id, user_id, status, created, ...data } = o;
   await env.DB.prepare("UPDATE orders SET data = ? WHERE id = ?").bind(JSON.stringify(data), id).run();
   await tg(env, "sendMessage", { chat_id: user_id, parse_mode: "HTML", disable_web_page_preview: true,
-    text: orderText(o) + "\n\n" + (o.status === "pay_wait" ? payInfo(env, o) : t(o.lang, "thanks")) });
+    text: orderText(o) + "\n\n" + (o.status === "pay_check" ? t(o.lang, "receipt_ok", { id: o.id }) : t(o.lang, "thanks")) });
 }
 
 async function apiOrders(request, env) {
@@ -473,6 +512,66 @@ async function apiOrders(request, env) {
     return { id: r.id, created: r.created, status: r.status, total: d.total, delivery: d.delivery, payment: d.payment_key,
       items: d.items.map(e => ({ item: e.item, qty: e.qty, top: e.top })) };
   }) });
+}
+
+// ---------- статистика (/stats, только админам) ----------
+const PERIODS = { today: "Сегодня", yesterday: "Вчера", week: "7 дней", month: "30 дней", all: "Всё время" };
+
+function periodRange(p) {
+  const day = n => new Date(Date.now() + 5 * 3600e3 - n * 86400e3).toISOString().slice(0, 10); // по Ташкенту
+  return { today: [day(0), null], yesterday: [day(1), day(0)], week: [day(6), null], month: [day(29), null] }[p] || [null, null];
+}
+const dmy = d => d.slice(8, 10) + "." + d.slice(5, 7);
+
+async function statsView(env, p) {
+  if (!Object.hasOwn(PERIODS, p)) p = "today";
+  const [from, to] = periodRange(p);
+  let where = "1 = 1";
+  const args = [];
+  if (from) { where += " AND created >= ?"; args.push(from + " 00:00"); }
+  if (to) { where += " AND created < ?"; args.push(to + " 00:00"); }
+  const { results } = await env.DB.prepare(`SELECT status, data FROM orders WHERE ${where}`).bind(...args).all();
+
+  let n = 0, revenue = 0, cash = 0, card = 0, deliv = 0, pickup = 0, dogsTotal = 0, pendN = 0, pendSum = 0, rejN = 0;
+  const dogs = {}, tops = {};
+  for (const r of results) {
+    const d = JSON.parse(r.data);
+    if (r.status === "rejected") { rejN++; continue; }
+    if (!["accepted", "done"].includes(r.status)) { pendN++; pendSum += d.total; continue; }
+    n++; revenue += d.total;
+    if (d.payment_key === "card") card += d.total; else cash += d.total;
+    if (d.delivery) deliv++; else pickup++;
+    for (const e of d.items) {
+      const price = e.price ?? (HOTDOGS[e.item] ? unitPrice(e.item, e.top.filter(k => TOPPINGS[k])) : 0);
+      const x = dogs[e.item] ??= { qty: 0, sum: 0 };
+      x.qty += e.qty; x.sum += price * e.qty; dogsTotal += e.qty;
+      for (const k of e.top) tops[k] = (tops[k] || 0) + e.qty;
+    }
+  }
+  const range = p === "all" ? "за всё время" : p === "today" || p === "yesterday" ? dmy(from) : `${dmy(from)} – ${dmy(periodRange("today")[0])}`;
+  const L = [`📊 <b>Статистика · ${PERIODS[p]}</b> <i>(${range})</i>`, ""];
+  if (!n) L.push("Подтверждённых заказов пока нет.");
+  else {
+    L.push(`🧾 Заказов: <b>${n}</b>`, `💰 Выручка: <b>${fmt(revenue)}</b>`, `📈 Средний чек: ${fmt(Math.round(revenue / n))}`,
+      `💵 Наличными: ${fmt(cash)}`, `💳 Картой: ${fmt(card)}`, `🚗 Доставка: ${deliv} · 🏃 Самовывоз: ${pickup}`,
+      "", `🌭 <b>Продано хот-догов: ${dogsTotal} шт</b>`);
+    for (const [k, x] of Object.entries(dogs).sort((a, b) => b[1].qty - a[1].qty)) {
+      const pct = Math.round(x.qty * 100 / dogsTotal);
+      L.push(`• ${esc(HOTDOGS[k]?.name || k)} — <b>${x.qty} шт</b> (${pct}%) · ${fmt(x.sum)}`);
+    }
+    const topList = Object.entries(tops).sort((a, b) => b[1] - a[1]);
+    if (topList.length) {
+      L.push("", "🧀 <b>Топпинги</b>");
+      for (const [k, q] of topList) L.push(`• ${esc(TOPPINGS[k]?.name || k)} — ${q}`);
+    }
+  }
+  if (pendN || rejN) L.push("");
+  if (pendN) L.push(`⏳ Ещё не подтверждены: ${pendN} (на ${fmt(pendSum)})`);
+  if (rejN) L.push(`🚫 Отклонено: ${rejN}`);
+  L.push("", "<i>В выручке только принятые и выполненные заказы, без стоимости доставки.</i>");
+  const btn = k => ({ text: (k === p ? "• " : "") + PERIODS[k], callback_data: `st:${k}` });
+  return { text: L.join("\n"), reply_markup: { inline_keyboard: [
+    [btn("today"), btn("yesterday"), btn("week")], [btn("month"), btn("all")]] } };
 }
 
 // ---------- первичная настройка ----------
@@ -493,6 +592,17 @@ async function setup(request, env) {
     { command: "lang", description: "Til / Язык" },
     { command: "contacts", description: "Kontaktlar" },
   ] });
+  // админам — ещё и /stats
+  out.cmd_admins = [];
+  for (const aid of adminIds(env)) {
+    const r = await tg(env, "setMyCommands", { scope: { type: "chat", chat_id: aid }, commands: [
+      { command: "start", description: "Открыть MAISON" },
+      { command: "stats", description: "📊 Статистика продаж" },
+      { command: "lang", description: "Язык / Til" },
+      { command: "contacts", description: "Контакты" },
+    ] });
+    out.cmd_admins.push(r.ok);
+  }
   // у тех, кто выбирал язык, своя кнопка «Меню» — переводим её на новый адрес
   const { results } = await env.DB.prepare("SELECT user_id, lang FROM users").all();
   for (const u of results) {
