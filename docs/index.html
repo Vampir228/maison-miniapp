@@ -64,6 +64,9 @@
   .qty button{width:36px;height:36px;border-radius:50%;background:var(--cream);border:1px solid var(--line);font-size:20px;font-weight:600}
   .qty b{min-width:20px;text-align:center;font-size:17px}
   .sheet .foot{display:flex;align-items:center;justify-content:space-between;margin-top:16px}
+  .li .t.ed{cursor:pointer}
+  .li .edit{font-size:12px;font-weight:600;color:var(--green-2)}
+  .rm{display:block;width:100%;margin-top:12px;padding:10px;color:var(--wine);font-weight:600;font-size:14px}
   .x{position:absolute;right:12px;top:12px;width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.9);font-size:18px;box-shadow:var(--shadow)}
 
   /* корзина / оформление / заказы */
@@ -200,7 +203,7 @@ const I18N = {
     tab_menu: "Меню", tab_cart: "Корзина", tab_orders: "Заказы", sum: "сум",
     tops_note: "<b>Топпинги</b> по {p}: {list}. Добавляются в карточке хот-дога.",
     in_cart: "В корзине: {n}", toppings: "Топпинги", add: "В корзину · {s}", added: "✅ {name} × {n} в корзине",
-    cart_empty: "Корзина пуста", open_menu: "Открыть меню", no_tops: "без топпингов", total: "Итого", add_more: "+ Добавить ещё",
+    cart_empty: "Корзина пуста", open_menu: "Открыть меню", no_tops: "без топпингов", edit_tops: "✏️ изменить топпинги", save: "Сохранить · {s}", saved: "✅ Изменения сохранены", remove: "Убрать из корзины", total: "Итого", add_more: "+ Добавить ещё",
     f_name: "Имя", ph_name: "Как к вам обращаться?", f_phone: "Телефон", from_tg: "Из Telegram",
     f_receive: "Получение", delivery: "Доставка", pickup: "Самовывоз", f_address: "Адрес",
     ph_address: "Улица, дом, подъезд, ориентир", geo_btn: "📍 Гео", f_payment: "Оплата", cash: "Наличными", card: "Картой",
@@ -224,7 +227,7 @@ const I18N = {
     tab_menu: "Menyu", tab_cart: "Savat", tab_orders: "Buyurtmalar", sum: "so'm",
     tops_note: "<b>Toppinglar</b> har biri {p}: {list}. Hot-dog kartasida qo'shiladi.",
     in_cart: "Savatda: {n}", toppings: "Toppinglar", add: "Savatga · {s}", added: "✅ {name} × {n} savatda",
-    cart_empty: "Savat bo'sh", open_menu: "Menyuni ochish", no_tops: "toppingsiz", total: "Jami", add_more: "+ Yana qo'shish",
+    cart_empty: "Savat bo'sh", open_menu: "Menyuni ochish", no_tops: "toppingsiz", edit_tops: "✏️ toppinglarni o'zgartirish", save: "Saqlash · {s}", saved: "✅ O'zgarishlar saqlandi", remove: "Savatdan olib tashlash", total: "Jami", add_more: "+ Yana qo'shish",
     f_name: "Ism", ph_name: "Sizga qanday murojaat qilaylik?", f_phone: "Telefon", from_tg: "Telegramdan",
     f_receive: "Olish usuli", delivery: "Yetkazib berish", pickup: "Olib ketish", f_address: "Manzil",
     ph_address: "Ko'cha, uy, podyezd, mo'ljal", geo_btn: "📍 Geo", f_payment: "To'lov", cash: "Naqd", card: "Karta",
@@ -329,9 +332,10 @@ function renderMenu() {
     `<a href="https://instagram.com/${esc(MENU.instagram)}" target="_blank">@${esc(MENU.instagram)}</a>`;
 }
 
-function openSheet(key) {
+function openSheet(key, edit) {
   haptic();
-  sheetState = {item: key, qty: 1, top: []};
+  const e = edit != null ? cart[edit] : null;
+  sheetState = e ? {item: e.item, qty: e.qty, top: [...e.top], edit} : {item: key, qty: 1, top: []};
   renderSheet();
   $("veil").classList.add("on"); $("sheet").classList.add("on");
   updateButtons();
@@ -352,7 +356,8 @@ function renderSheet() {
       <span><span class="chk"></span>${esc(tname(t.key))}</span><span class="p">+${fmt(t.price)}</span></button>`).join("")}
     <div class="foot"><div class="qty"><button id="qm">−</button><b>${s.qty}</b><button id="qp">+</button></div>
     <span class="price" style="font-size:18px">${fmt(unit(s) * s.qty)}</span></div>
-    ${inTg ? "" : `<br><button class="btn" id="sAdd">${L("add", {s: fmt(unit(s) * s.qty)})}</button>`}</div>`;
+    ${inTg ? "" : `<br><button class="btn" id="sAdd">${sheetBtn()}</button>`}
+    ${s.edit != null ? `<button class="rm" id="sRm">🗑 ${L("remove")}</button>` : ""}</div>`;
   $("sx").onclick = closeSheet;
   $("sheet").querySelectorAll(".opt").forEach(b => b.onclick = () => {
     const t = b.dataset.t; haptic("soft");
@@ -362,10 +367,21 @@ function renderSheet() {
   $("qm").onclick = () => { s.qty = Math.max(1, s.qty - 1); haptic("soft"); renderSheet(); updateButtons(); };
   $("qp").onclick = () => { s.qty = Math.min(50, s.qty + 1); haptic("soft"); renderSheet(); updateButtons(); };
   if ($("sAdd")) $("sAdd").onclick = addFromSheet;
+  if ($("sRm")) $("sRm").onclick = () => { cart.splice(s.edit, 1); saveCart(); haptic(); closeSheet(); renderAll(); };
 }
+const sheetBtn = () => L(sheetState.edit != null ? "save" : "add", {s: fmt(unit(sheetState) * sheetState.qty)});
 
 function addFromSheet() {
   const s = sheetState, top = [...s.top].sort();
+  if (s.edit != null) {
+    cart.splice(s.edit, 1);
+    const same = cart.find(e => e.item === s.item && e.top.join() === top.join());
+    if (same) same.qty = Math.min(50, same.qty + s.qty); else cart.splice(s.edit, 0, {item: s.item, qty: s.qty, top});
+    saveCart();
+    try { tg.HapticFeedback.notificationOccurred("success"); } catch (e) {}
+    toast(L("saved"));
+    closeSheet(); renderAll(); return;
+  }
   const same = cart.find(e => e.item === s.item && e.top.join() === top.join());
   if (same) same.qty = Math.min(50, same.qty + s.qty); else cart.push({item: s.item, qty: s.qty, top});
   saveCart();
@@ -383,12 +399,14 @@ function renderCart() {
   }
   $("v-cart").innerHTML = `<div class="box">${cart.map((e, i) => {
     const h = DOG[e.item];
-    return `<div class="li"><img src="${h.img}" alt=""><div class="t"><b>${esc(h.name)}</b>
+    return `<div class="li"><img src="${h.img}" alt="" class="ed" data-e="${i}"><div class="t ed" data-e="${i}"><b>${esc(h.name)}</b>
       <small>${e.top.length ? "+ " + e.top.map(t => esc(tname(t).toLowerCase())).join(", ") : L("no_tops")}</small>
+      <small class="edit">${L("edit_tops")}</small>
       <small class="price">${fmt(unit(e) * e.qty)}</small></div>
       <div class="qty"><button data-i="${i}" data-d="-1">−</button><b>${e.qty}</b><button data-i="${i}" data-d="1">+</button></div></div>`;
   }).join("")}<div class="sum"><span>${L("total")}</span><span>${fmt(total())}</span></div></div>
   <button class="btn ghost" onclick="go('menu')">${L("add_more")}</button>`;
+  $("v-cart").querySelectorAll(".ed").forEach(el => el.onclick = () => openSheet(null, +el.dataset.e));
   $("v-cart").querySelectorAll(".qty button").forEach(b => b.onclick = () => {
     const e = cart[+b.dataset.i]; e.qty += +b.dataset.d; haptic("soft");
     if (e.qty < 1) cart.splice(+b.dataset.i, 1);
@@ -517,7 +535,7 @@ function onBack() {
 
 function updateButtons() {
   let text = "", show = true;
-  if (sheetState) text = L("add", {s: fmt(unit(sheetState) * sheetState.qty)});
+  if (sheetState) text = sheetBtn();
   else if (view === "menu") { text = L("btn_cart", {n: count(), s: fmt(total())}); show = cart.length > 0; }
   else if (view === "cart") { text = L("btn_checkout"); show = cart.length > 0; }
   else if (view === "checkout") { text = sending ? L("btn_sending") : L("btn_order", {s: fmt(total())}); show = cart.length > 0; }
