@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>MAISON — French Hot Dogs</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --cream:#f6efe2; --paper:#fffaf1; --green:#1f4d3a; --green-2:#2d6a50;
+    --wine:#7a1f35; --ink:#2a2420; --muted:#7c7166; --line:#e6dccb;
+    --radius:18px; --shadow:0 6px 24px rgba(60,40,20,.08);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;background:var(--cream);color:var(--ink);font:15px/1.4 Inter,system-ui,sans-serif}
+  body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+  h1,h2,h3,.serif{font-family:"Playfair Display",Georgia,serif;margin:0}
+  button{font:inherit;border:0;cursor:pointer;color:inherit;background:none}
+  input,textarea{font:inherit;color:var(--ink)}
+  .hidden{display:none!important}
+
+  /* шапка */
+  .hero{display:flex;align-items:center;gap:12px;padding:16px 16px 8px}
+  .hero img{width:52px;height:52px;border-radius:50%;object-fit:cover;box-shadow:var(--shadow)}
+  .hero h1{font-size:22px;color:var(--green);letter-spacing:.5px}
+  .hero p{margin:0;color:var(--wine);font-size:12px;letter-spacing:1.5px;text-transform:uppercase}
+  .tabs{display:flex;gap:8px;padding:8px 16px 4px;position:sticky;top:0;background:var(--cream);z-index:5}
+  .tabs{overflow-x:auto;scrollbar-width:none}
+  .tab{white-space:nowrap;flex-shrink:0;padding:8px 12px;border-radius:999px;background:var(--paper);border:1px solid var(--line);font-weight:600;font-size:14px;color:var(--muted)}
+  .tab.on{background:var(--green);border-color:var(--green);color:#fff}
+  .tab .badge{display:inline-block;min-width:18px;padding:0 5px;margin-left:4px;border-radius:9px;background:var(--wine);color:#fff;font-size:11px;line-height:18px;text-align:center}
+
+  /* меню */
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px 16px}
+  .card{background:var(--paper);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden;display:flex;flex-direction:column;text-align:left}
+  .card img{width:100%;aspect-ratio:16/10;object-fit:cover;background:#efe5d3}
+  .card .b{padding:10px 12px 12px;display:flex;flex-direction:column;gap:4px;flex:1}
+  .card h3{font-size:17px;color:var(--green)}
+  .card .d{font-size:12px;color:var(--muted);flex:1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .card .row{display:flex;align-items:center;justify-content:space-between;margin-top:6px}
+  .price{font-weight:700;color:var(--wine)}
+  .plus{width:32px;height:32px;border-radius:50%;background:var(--green);color:#fff;font-size:20px;line-height:32px;text-align:center}
+  .card .incart{font-size:11px;font-weight:600;color:var(--green-2)}
+  .section-t{padding:8px 16px 0;font-size:13px;color:var(--muted)}
+  .tops-note{margin:4px 16px 0;padding:12px 14px;border-radius:14px;background:var(--paper);border:1px dashed var(--line);font-size:13px;color:var(--muted)}
+
+  /* нижний лист с выбором */
+  .veil{position:fixed;inset:0;background:rgba(30,20,10,.45);z-index:20;opacity:0;pointer-events:none;transition:opacity .2s}
+  .veil.on{opacity:1;pointer-events:auto}
+  .sheet{position:fixed;left:0;right:0;bottom:0;z-index:21;background:var(--paper);border-radius:22px 22px 0 0;max-height:88vh;overflow:auto;transform:translateY(105%);transition:transform .25s ease;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+  .sheet.on{transform:none}
+  .sheet img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block}
+  .sheet .in{padding:16px}
+  .sheet h2{font-size:26px;color:var(--green)}
+  .sheet .d{color:var(--muted);margin:6px 0 14px}
+  .opt{display:flex;align-items:center;justify-content:space-between;width:100%;padding:12px 2px;border-bottom:1px solid var(--line)}
+  .opt .chk{width:22px;height:22px;border-radius:7px;border:2px solid var(--line);display:inline-block;margin-right:10px;vertical-align:middle;position:relative}
+  .opt.on .chk{background:var(--green);border-color:var(--green)}
+  .opt.on .chk:after{content:"";position:absolute;left:6px;top:2px;width:5px;height:10px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+  .opt .p{color:var(--muted);font-size:13px}
+  .qty{display:flex;align-items:center;gap:14px}
+  .qty button{width:36px;height:36px;border-radius:50%;background:var(--cream);border:1px solid var(--line);font-size:20px;font-weight:600}
+  .qty b{min-width:20px;text-align:center;font-size:17px}
+  .sheet .foot{display:flex;align-items:center;justify-content:space-between;margin-top:16px}
+  .x{position:absolute;right:12px;top:12px;width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.9);font-size:18px;box-shadow:var(--shadow)}
+
+  /* корзина / оформление / заказы */
+  .pane{padding:12px 16px}
+  .box{background:var(--paper);border-radius:var(--radius);box-shadow:var(--shadow);padding:6px 14px;margin-bottom:12px}
+  .li{display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+  .li:last-child{border-bottom:0}
+  .li img{width:64px;height:48px;border-radius:10px;object-fit:cover}
+  .li .t{flex:1;min-width:0}
+  .li .t b{color:var(--green)}
+  .li .t small{display:block;color:var(--muted)}
+  .li .qty button{width:30px;height:30px;font-size:17px}
+  .sum{display:flex;justify-content:space-between;padding:12px 0;font-size:17px;font-weight:700}
+  .sum span:last-child{color:var(--wine)}
+  .empty{text-align:center;padding:48px 24px;color:var(--muted)}
+  .empty .big{font-size:52px}
+  .btn{display:block;width:100%;padding:14px;border-radius:14px;background:var(--green);color:#fff;font-weight:700;font-size:16px;text-align:center}
+  .btn.ghost{background:transparent;color:var(--green);border:1.5px solid var(--green)}
+  .btn:disabled{opacity:.5}
+  label.f{display:block;font-size:12px;font-weight:600;color:var(--muted);margin:12px 0 6px;text-transform:uppercase;letter-spacing:.6px}
+  .inp{width:100%;padding:13px 14px;border-radius:12px;border:1px solid var(--line);background:#fff;outline:none}
+  .inp:focus{border-color:var(--green)}
+  .seg{display:flex;background:var(--cream);border-radius:12px;padding:4px;gap:4px}
+  .seg button{flex:1;padding:10px;border-radius:9px;font-weight:600;color:var(--muted)}
+  .seg button.on{background:#fff;color:var(--green);box-shadow:0 1px 4px rgba(0,0,0,.08)}
+  .inline{display:flex;gap:8px}
+  .inline .inp{flex:1}
+  .mini{padding:0 12px;border-radius:12px;background:var(--cream);border:1px solid var(--line);font-weight:600;font-size:13px;white-space:nowrap;color:var(--green)}
+  .geo-ok{margin-top:8px;font-size:13px;color:var(--green-2);font-weight:600}
+  .err{color:var(--wine);font-size:13px;margin-top:10px;min-height:1em}
+  .ord{padding:12px 0;border-bottom:1px solid var(--line)}
+  .ord:last-child{border-bottom:0}
+  .ord .h{display:flex;justify-content:space-between;font-weight:700}
+  .ord .h span:last-child{color:var(--wine)}
+  .ord small{color:var(--muted)}
+  .st{display:inline-block;margin-top:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--cream)}
+  .st.new{color:#8a5a00;background:#fbecc8}.st.accepted{color:var(--green);background:#d9eee3}
+  .st.done{color:#fff;background:var(--green)}.st.rejected{color:var(--wine);background:#f4d9df}
+  .done-v{text-align:center;padding:40px 20px}
+  .done-v .big{font-size:64px}
+  .done-v h2{color:var(--green);font-size:26px;margin:8px 0}
+  .done-v p{color:var(--muted)}
+  .contacts{padding:4px 16px 16px;text-align:center;font-size:13px;color:var(--muted)}
+  .contacts a{color:var(--green);font-weight:600;text-decoration:none}
+
+  /* своя кнопка внизу — если открыто не в Telegram */
+  .bar{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--cream) 30%);z-index:10}
+  .toast{position:fixed;left:50%;top:16px;transform:translate(-50%,-80px);background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:30;transition:transform .25s}
+  .toast.on{transform:translate(-50%,0)}
+  .lang{display:flex;background:var(--paper);border:1px solid var(--line);border-radius:999px;padding:3px;align-self:center}
+  .lang button{padding:5px 10px;border-radius:999px;font-size:12px;font-weight:700;color:var(--muted)}
+  .lang button.on{background:var(--green);color:#fff}
+</style>
+</head>
+<body>
+  <header class="hero">
+    <img src="img/logo.jpg" alt="">
+    <div style="flex:1;min-width:0"><h1>MAISON</h1><p>French Hot Dogs</p></div>
+    <div class="lang" id="langSw"><button data-l="ru">RU</button><button data-l="uz">UZ</button></div>
+  </header>
+  <nav class="tabs">
+    <button class="tab on" data-tab="menu">🌭 <span data-i18n="tab_menu"></span></button>
+    <button class="tab" data-tab="cart">🛒 <span data-i18n="tab_cart"></span><span class="badge hidden" id="badge"></span></button>
+    <button class="tab" data-tab="orders">📦 <span data-i18n="tab_orders"></span></button>
+  </nav>
+
+  <main>
+    <section id="v-menu">
+      <div class="grid" id="grid"></div>
+      <div class="tops-note" id="topsNote"></div>
+      <div class="contacts" id="contacts"></div>
+    </section>
+
+    <section id="v-cart" class="pane hidden"></section>
+
+    <section id="v-checkout" class="pane hidden">
+      <div class="box" style="padding:6px 14px 14px">
+        <label class="f" data-i18n="f_name"></label>
+        <input class="inp" id="fName" maxlength="64" autocomplete="name" data-i18n-ph="ph_name">
+        <label class="f" data-i18n="f_phone"></label>
+        <div class="inline">
+          <input class="inp" id="fPhone" type="tel" inputmode="tel" maxlength="20" autocomplete="tel" placeholder="+998 __ ___ __ __">
+          <button class="mini hidden" id="btnContact" data-i18n="from_tg"></button>
+        </div>
+        <label class="f" data-i18n="f_receive"></label>
+        <div class="seg" id="segDelivery">
+          <button data-v="1" class="on">🚗 <span data-i18n="delivery"></span></button>
+          <button data-v="0">🏃 <span data-i18n="pickup"></span></button>
+        </div>
+        <div id="addrBlock">
+          <label class="f" data-i18n="f_address"></label>
+          <div class="inline">
+            <input class="inp" id="fAddr" maxlength="300" data-i18n-ph="ph_address">
+            <button class="mini" id="btnGeo" data-i18n="geo_btn"></button>
+          </div>
+          <div class="geo-ok hidden" id="geoOk" data-i18n="geo_ok"></div>
+        </div>
+        <label class="f" data-i18n="f_payment"></label>
+        <div class="seg" id="segPay">
+          <button data-v="cash" class="on">💵 <span data-i18n="cash"></span></button>
+          <button data-v="card">💳 <span data-i18n="card"></span></button>
+        </div>
+        <label class="f" data-i18n="f_comment"></label>
+        <textarea class="inp" id="fComment" rows="2" maxlength="500" data-i18n-ph="ph_comment"></textarea>
+      </div>
+      <div class="box"><div id="coSummary"></div></div>
+      <div class="err" id="coErr"></div>
+    </section>
+
+    <section id="v-done" class="done-v hidden">
+      <div class="big">🎉</div>
+      <h2 id="doneTitle"></h2>
+      <p data-i18n-html="done_text"></p>
+      <br><button class="btn ghost" id="btnToOrders" data-i18n="my_orders"></button>
+    </section>
+
+    <section id="v-orders" class="pane hidden"></section>
+  </main>
+
+  <div class="veil" id="veil"></div>
+  <div class="sheet" id="sheet"></div>
+  <div class="bar hidden" id="bar"><button class="btn" id="barBtn"></button></div>
+  <div class="toast" id="toast"></div>
+
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+const inTg = !!(tg && tg.initData);
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+// ---------- языки ----------
+const I18N = {
+  ru: {
+    tab_menu: "Меню", tab_cart: "Корзина", tab_orders: "Заказы", sum: "сум",
+    tops_note: "<b>Топпинги</b> по {p}: {list}. Добавляются в карточке хот-дога.",
+    in_cart: "В корзине: {n}", toppings: "Топпинги", add: "В корзину · {s}", added: "✅ {name} × {n} в корзине",
+    cart_empty: "Корзина пуста", open_menu: "Открыть меню", no_tops: "без топпингов", total: "Итого", add_more: "+ Добавить ещё",
+    f_name: "Имя", ph_name: "Как к вам обращаться?", f_phone: "Телефон", from_tg: "Из Telegram",
+    f_receive: "Получение", delivery: "Доставка", pickup: "Самовывоз", f_address: "Адрес",
+    ph_address: "Улица, дом, подъезд, ориентир", geo_btn: "📍 Гео", f_payment: "Оплата", cash: "Наличными", card: "Картой",
+    f_comment: "Комментарий", ph_comment: "Без лука, позвонить заранее…",
+    delivery_note: "Стоимость доставки уточнит оператор",
+    geo_ok: "📍 Геолокация получена — курьер увидит точку на карте",
+    geo_fail: "Не удалось получить геолокацию", geo_none: "Геолокация недоступна — напишите адрес",
+    geo_denied: "Нет доступа к геолокации — напишите адрес",
+    e_name: "Укажите имя", e_phone: "Укажите номер телефона", e_address: "Укажите адрес или нажмите «📍 Гео»",
+    e_not_tg: "Откройте приложение через Telegram-бота, чтобы оформить заказ",
+    done_title: "Заказ №{id} принят!",
+    done_text: "Чек и статусы придут сообщением в чат с ботом.<br>Мы скоро свяжемся с вами для подтверждения.",
+    my_orders: "Мои заказы",
+    orders_not_tg: "Заказы видны, когда приложение открыто через Telegram-бота", loading: "Загрузка…",
+    refresh: "↻ Обновить", orders_empty: "Заказов пока нет — самое время попробовать!", retry: "Повторить",
+    st_new: "🆕 Новый", st_accepted: "✅ Принят, готовится", st_done: "🏁 Готов / передан", st_rejected: "🚫 Отклонён",
+    btn_cart: "Корзина · {n} шт · {s}", btn_checkout: "Оформить заказ", btn_sending: "Отправляем…",
+    btn_order: "Заказать · {s}", btn_back_menu: "Вернуться в меню", menu_fail: "Не удалось загрузить меню",
+  },
+  uz: {
+    tab_menu: "Menyu", tab_cart: "Savat", tab_orders: "Buyurtmalar", sum: "so'm",
+    tops_note: "<b>Toppinglar</b> har biri {p}: {list}. Hot-dog kartasida qo'shiladi.",
+    in_cart: "Savatda: {n}", toppings: "Toppinglar", add: "Savatga · {s}", added: "✅ {name} × {n} savatda",
+    cart_empty: "Savat bo'sh", open_menu: "Menyuni ochish", no_tops: "toppingsiz", total: "Jami", add_more: "+ Yana qo'shish",
+    f_name: "Ism", ph_name: "Sizga qanday murojaat qilaylik?", f_phone: "Telefon", from_tg: "Telegramdan",
+    f_receive: "Olish usuli", delivery: "Yetkazib berish", pickup: "Olib ketish", f_address: "Manzil",
+    ph_address: "Ko'cha, uy, podyezd, mo'ljal", geo_btn: "📍 Geo", f_payment: "To'lov", cash: "Naqd", card: "Karta",
+    f_comment: "Izoh", ph_comment: "Piyozsiz, oldindan qo'ng'iroq qiling…",
+    delivery_note: "Yetkazib berish narxini operator aniqlashtiradi",
+    geo_ok: "📍 Geolokatsiya olindi — kuryer xaritada nuqtani ko'radi",
+    geo_fail: "Geolokatsiyani olib bo'lmadi", geo_none: "Geolokatsiya mavjud emas — manzilni yozing",
+    geo_denied: "Geolokatsiyaga ruxsat yo'q — manzilni yozing",
+    e_name: "Ismingizni kiriting", e_phone: "Telefon raqamini kiriting", e_address: "Manzilni kiriting yoki «📍 Geo» tugmasini bosing",
+    e_not_tg: "Buyurtma berish uchun ilovani Telegram-bot orqali oching",
+    done_title: "№{id} buyurtma qabul qilindi!",
+    done_text: "Chek va holatlar bot chatiga xabar bo'lib keladi.<br>Tasdiqlash uchun tez orada siz bilan bog'lanamiz.",
+    my_orders: "Buyurtmalarim",
+    orders_not_tg: "Buyurtmalar ilova Telegram-bot orqali ochilganda ko'rinadi", loading: "Yuklanmoqda…",
+    refresh: "↻ Yangilash", orders_empty: "Hozircha buyurtmalar yo'q — tatib ko'rish vaqti keldi!", retry: "Qayta urinish",
+    st_new: "🆕 Yangi", st_accepted: "✅ Qabul qilindi, tayyorlanmoqda", st_done: "🏁 Tayyor / topshirildi", st_rejected: "🚫 Rad etildi",
+    btn_cart: "Savat · {n} ta · {s}", btn_checkout: "Buyurtma berish", btn_sending: "Yuborilmoqda…",
+    btn_order: "Buyurtma · {s}", btn_back_menu: "Menyuga qaytish", menu_fail: "Menyuni yuklab bo'lmadi",
+  },
+};
+
+function pickLang() {
+  const q = new URLSearchParams(location.search).get("lang");
+  if (q === "ru" || q === "uz") { localStorage.setItem("maison_lang", q); return q; }
+  const saved = localStorage.getItem("maison_lang");
+  if (saved === "ru" || saved === "uz") return saved;
+  const code = tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code || navigator.language || "";
+  return code.startsWith("uz") ? "uz" : "ru";
+}
+let lang = pickLang();
+const L = (key, vars = {}) => (I18N[lang][key] || I18N.ru[key] || key).replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
+const fmt = n => n.toLocaleString("ru-RU").replace(/ /g, " ") + " " + L("sum");
+const desc = h => (lang === "uz" && h.desc_uz) || h.desc;
+const tname = k => (lang === "uz" && TOP[k].name_uz) || TOP[k].name;
+
+function applyStatic() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-i18n]").forEach(el => el.textContent = L(el.dataset.i18n));
+  document.querySelectorAll("[data-i18n-html]").forEach(el => el.innerHTML = L(el.dataset.i18nHtml));
+  document.querySelectorAll("[data-i18n-ph]").forEach(el => el.placeholder = L(el.dataset.i18nPh));
+  document.querySelectorAll("#langSw button").forEach(b => b.classList.toggle("on", b.dataset.l === lang));
+}
+document.querySelectorAll("#langSw button").forEach(b => b.onclick = () => {
+  if (b.dataset.l === lang) return;
+  lang = b.dataset.l; localStorage.setItem("maison_lang", lang); haptic("soft");
+  applyStatic();
+  if (sheetState) renderSheet();
+  if (view === "orders") renderOrders();
+  if (view === "done" && lastOrderId) $("doneTitle").textContent = L("done_title", {id: lastOrderId});
+  renderAll();
+});
+
+let MENU = {hotdogs: [], toppings: []};
+let DOG = {}, TOP = {};
+let cart = JSON.parse(localStorage.getItem("maison_cart") || "[]");
+let view = "menu", sheetState = null, sending = false, lastOrderId = null;
+const form = {delivery: true, payment: "cash", location: null};
+
+if (tg) {
+  tg.ready(); tg.expand();
+  try { tg.setHeaderColor("#f6efe2"); tg.setBackgroundColor("#f6efe2"); } catch (e) {}
+  if (tg.MainButton) tg.MainButton.onClick(onMain);
+  if (tg.BackButton) tg.BackButton.onClick(onBack);
+}
+$("barBtn").onclick = onMain;
+
+function haptic(type = "light") { try { tg.HapticFeedback.impactOccurred(type); } catch (e) {} }
+function toast(text) {
+  const t = $("toast"); t.textContent = text; t.classList.add("on");
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 2200);
+}
+function saveCart() { localStorage.setItem("maison_cart", JSON.stringify(cart)); }
+const unit = e => DOG[e.item].price + e.top.reduce((s, t) => s + TOP[t].price, 0);
+const total = () => cart.reduce((s, e) => s + unit(e) * e.qty, 0);
+const count = () => cart.reduce((s, e) => s + e.qty, 0);
+
+// Адрес бота на Cloudflare Workers (заполняется при деплое)
+const API_BASE = "https://maison-bot.maison-bot.workers.dev";
+
+async function api(path, opts = {}) {
+  const r = await fetch(API_BASE + path, {...opts, headers: {"Content-Type": "application/json", "X-Init-Data": tg ? tg.initData : "", "X-Lang": lang, ...(opts.headers || {})}});
+  const txt = await r.text();
+  let data; try { data = JSON.parse(txt); } catch (e) { data = {error: txt}; }
+  if (!r.ok) throw new Error(data.error || "Error " + r.status);
+  return data;
+}
+
+// ---------- меню ----------
+function renderMenu() {
+  $("grid").innerHTML = MENU.hotdogs.map(h => {
+    const n = cart.filter(e => e.item === h.key).reduce((s, e) => s + e.qty, 0);
+    return `<button class="card" data-key="${h.key}">
+      <img src="${h.img}" alt="${esc(h.name)}" loading="lazy">
+      <div class="b"><h3>${esc(h.name)}</h3><div class="d">${esc(desc(h))}</div>
+      ${n ? `<div class="incart">${L("in_cart", {n})}</div>` : ""}
+      <div class="row"><span class="price">${fmt(h.price)}</span><span class="plus">+</span></div></div></button>`;
+  }).join("");
+  $("grid").querySelectorAll(".card").forEach(c => c.onclick = () => openSheet(c.dataset.key));
+  const tp = MENU.toppings;
+  $("topsNote").innerHTML = tp.length ? L("tops_note", {p: fmt(tp[0].price), list: tp.map(t => esc(tname(t.key).toLowerCase())).join(", ")}) : "";
+  $("contacts").innerHTML = `📞 <a href="tel:${MENU.phone.replace(/\s/g, "")}">${esc(MENU.phone)}</a> · ` +
+    `<a href="https://instagram.com/${esc(MENU.instagram)}" target="_blank">@${esc(MENU.instagram)}</a>`;
+}
+
+function openSheet(key) {
+  haptic();
+  sheetState = {item: key, qty: 1, top: []};
+  renderSheet();
+  $("veil").classList.add("on"); $("sheet").classList.add("on");
+  updateButtons();
+}
+function closeSheet() {
+  sheetState = null;
+  $("veil").classList.remove("on"); $("sheet").classList.remove("on");
+  updateButtons();
+}
+$("veil").onclick = closeSheet;
+
+function renderSheet() {
+  const s = sheetState, h = DOG[s.item];
+  $("sheet").innerHTML = `<div style="position:relative"><img src="${h.img}" alt=""><button class="x" id="sx">✕</button></div>
+    <div class="in"><h2>${esc(h.name)}</h2><div class="d">${esc(desc(h))}</div>
+    <div class="section-t" style="padding:0 0 4px">${L("toppings")}</div>
+    ${MENU.toppings.map(t => `<button class="opt ${s.top.includes(t.key) ? "on" : ""}" data-t="${t.key}">
+      <span><span class="chk"></span>${esc(tname(t.key))}</span><span class="p">+${fmt(t.price)}</span></button>`).join("")}
+    <div class="foot"><div class="qty"><button id="qm">−</button><b>${s.qty}</b><button id="qp">+</button></div>
+    <span class="price" style="font-size:18px">${fmt(unit(s) * s.qty)}</span></div>
+    ${inTg ? "" : `<br><button class="btn" id="sAdd">${L("add", {s: fmt(unit(s) * s.qty)})}</button>`}</div>`;
+  $("sx").onclick = closeSheet;
+  $("sheet").querySelectorAll(".opt").forEach(b => b.onclick = () => {
+    const t = b.dataset.t; haptic("soft");
+    s.top = s.top.includes(t) ? s.top.filter(x => x !== t) : [...s.top, t];
+    renderSheet(); updateButtons();
+  });
+  $("qm").onclick = () => { s.qty = Math.max(1, s.qty - 1); haptic("soft"); renderSheet(); updateButtons(); };
+  $("qp").onclick = () => { s.qty = Math.min(50, s.qty + 1); haptic("soft"); renderSheet(); updateButtons(); };
+  if ($("sAdd")) $("sAdd").onclick = addFromSheet;
+}
+
+function addFromSheet() {
+  const s = sheetState, top = [...s.top].sort();
+  const same = cart.find(e => e.item === s.item && e.top.join() === top.join());
+  if (same) same.qty = Math.min(50, same.qty + s.qty); else cart.push({item: s.item, qty: s.qty, top});
+  saveCart();
+  try { tg.HapticFeedback.notificationOccurred("success"); } catch (e) {}
+  toast(L("added", {name: DOG[s.item].name, n: s.qty}));
+  closeSheet(); renderAll();
+}
+
+// ---------- корзина ----------
+function renderCart() {
+  if (!cart.length) {
+    $("v-cart").innerHTML = `<div class="empty"><div class="big">🛒</div><p>${L("cart_empty")}</p><br>
+      <button class="btn ghost" onclick="go('menu')">${L("open_menu")}</button></div>`;
+    return;
+  }
+  $("v-cart").innerHTML = `<div class="box">${cart.map((e, i) => {
+    const h = DOG[e.item];
+    return `<div class="li"><img src="${h.img}" alt=""><div class="t"><b>${esc(h.name)}</b>
+      <small>${e.top.length ? "+ " + e.top.map(t => esc(tname(t).toLowerCase())).join(", ") : L("no_tops")}</small>
+      <small class="price">${fmt(unit(e) * e.qty)}</small></div>
+      <div class="qty"><button data-i="${i}" data-d="-1">−</button><b>${e.qty}</b><button data-i="${i}" data-d="1">+</button></div></div>`;
+  }).join("")}<div class="sum"><span>${L("total")}</span><span>${fmt(total())}</span></div></div>
+  <button class="btn ghost" onclick="go('menu')">${L("add_more")}</button>`;
+  $("v-cart").querySelectorAll(".qty button").forEach(b => b.onclick = () => {
+    const e = cart[+b.dataset.i]; e.qty += +b.dataset.d; haptic("soft");
+    if (e.qty < 1) cart.splice(+b.dataset.i, 1);
+    saveCart(); renderAll();
+  });
+}
+
+// ---------- оформление ----------
+function renderCheckout() {
+  $("coSummary").innerHTML = cart.map(e => `<div class="li" style="padding:8px 0"><div class="t">
+    <b>${esc(DOG[e.item].name)}</b> × ${e.qty}<small>${e.top.map(t => esc(tname(t).toLowerCase())).join(", ")}</small></div>
+    <span>${fmt(unit(e) * e.qty)}</span></div>`).join("") +
+    `<div class="sum"><span>${L("total")}</span><span>${fmt(total())}</span></div>` +
+    (form.delivery ? `<small style="color:var(--muted)">${L("delivery_note")}</small><div style="height:8px"></div>` : "");
+  $("addrBlock").classList.toggle("hidden", !form.delivery);
+}
+function bindSeg(id, set) {
+  $(id).querySelectorAll("button").forEach(b => b.onclick = () => {
+    $(id).querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    haptic("soft"); set(b.dataset.v); renderCheckout();
+  });
+}
+bindSeg("segDelivery", v => form.delivery = v === "1");
+bindSeg("segPay", v => form.payment = v);
+
+const saved = JSON.parse(localStorage.getItem("maison_form") || "{}");
+$("fName").value = saved.name || (tg && tg.initDataUnsafe.user ? tg.initDataUnsafe.user.first_name || "" : "");
+$("fPhone").value = saved.phone || "";
+$("fAddr").value = saved.address || "";
+
+if (tg && tg.isVersionAtLeast && tg.isVersionAtLeast("6.9")) {
+  $("btnContact").classList.remove("hidden");
+  $("btnContact").onclick = () => tg.requestContact((ok, res) => {
+    const p = ok && res && res.responseUnsafe && res.responseUnsafe.contact && res.responseUnsafe.contact.phone_number;
+    if (p) $("fPhone").value = (p.startsWith("+") ? "" : "+") + p;
+  });
+}
+
+function setGeo(lat, lon) {
+  form.location = [lat, lon];
+  $("geoOk").classList.remove("hidden");
+  try { tg.HapticFeedback.notificationOccurred("success"); } catch (e) {}
+}
+$("btnGeo").onclick = () => {
+  const lm = tg && tg.LocationManager;
+  if (lm && tg.isVersionAtLeast("8.0")) {
+    lm.init(() => {
+      if (!lm.isLocationAvailable) return browserGeo();
+      lm.getLocation(d => d ? setGeo(d.latitude, d.longitude) : (lm.isAccessGranted ? toast(L("geo_fail")) : lm.openSettings()));
+    });
+  } else browserGeo();
+};
+function browserGeo() {
+  if (!navigator.geolocation) return toast(L("geo_none"));
+  navigator.geolocation.getCurrentPosition(p => setGeo(p.coords.latitude, p.coords.longitude),
+    () => toast(L("geo_denied")), {enableHighAccuracy: true, timeout: 15000});
+}
+
+async function submitOrder() {
+  if (sending) return;
+  const name = $("fName").value.trim(), phone = $("fPhone").value.trim(), address = $("fAddr").value.trim();
+  const err = m => { $("coErr").textContent = m; try { tg.HapticFeedback.notificationOccurred("error"); } catch (e) {} };
+  if (!name) return err(L("e_name"));
+  if (phone.replace(/\D/g, "").length < 9) return err(L("e_phone"));
+  if (form.delivery && !address && !form.location) return err(L("e_address"));
+  if (!inTg) return err(L("e_not_tg"));
+  $("coErr").textContent = "";
+  localStorage.setItem("maison_form", JSON.stringify({name, phone, address}));
+  sending = true; updateButtons();
+  try {
+    const r = await api("/api/order", {method: "POST", body: JSON.stringify({
+      initData: tg.initData, lang, name, phone, address, delivery: form.delivery, location: form.location,
+      payment: form.payment, comment: $("fComment").value.trim(), items: cart,
+    })});
+    cart = []; saveCart(); $("fComment").value = ""; form.location = null; $("geoOk").classList.add("hidden");
+    lastOrderId = r.id;
+    $("doneTitle").textContent = L("done_title", {id: r.id});
+    try { tg.HapticFeedback.notificationOccurred("success"); } catch (e) {}
+    go("done");
+  } catch (e) { err(e.message); }
+  finally { sending = false; updateButtons(); }
+}
+
+// ---------- мои заказы ----------
+async function renderOrders() {
+  if (!inTg) { $("v-orders").innerHTML = `<div class="empty"><div class="big">📦</div><p>${L("orders_not_tg")}</p></div>`; return; }
+  $("v-orders").innerHTML = `<div class="empty">${L("loading")}</div>`;
+  try {
+    const {orders} = await api("/api/orders");
+    if (view !== "orders") return;
+    const itemLine = i => `${esc(DOG[i.item] ? DOG[i.item].name : i.item)} × ${i.qty}` +
+      (i.top.length ? " (+" + i.top.filter(t => TOP[t]).map(t => esc(tname(t).toLowerCase())).join(", ") + ")" : "");
+    $("v-orders").innerHTML = orders.length ? `<div class="box">${orders.map(o => `<div class="ord">
+      <div class="h"><span>№${o.id}</span><span>${fmt(o.total)}</span></div>
+      <small>${esc(o.created)} · ${(o.delivery ? L("delivery") : L("pickup")).toLowerCase()}</small>
+      <div style="font-size:13px;margin-top:4px">${o.items.map(itemLine).join("<br>")}</div>
+      <span class="st ${o.status}">${L("st_" + o.status)}</span></div>`).join("")}</div>
+      <button class="btn ghost" onclick="renderOrders()">${L("refresh")}</button>`
+      : `<div class="empty"><div class="big">🌭</div><p>${L("orders_empty")}</p></div>`;
+  } catch (e) { $("v-orders").innerHTML = `<div class="empty">⚠️ ${esc(e.message)}<br><br><button class="btn ghost" onclick="renderOrders()">${L("retry")}</button></div>`; }
+}
+
+// ---------- навигация и кнопки ----------
+function go(v) {
+  view = v; window.scrollTo(0, 0);
+  ["menu", "cart", "checkout", "done", "orders"].forEach(x => $("v-" + x).classList.toggle("hidden", x !== v));
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.tab === v || (v === "checkout" && t.dataset.tab === "cart")));
+  if (v === "orders") renderOrders();
+  if (v === "checkout") renderCheckout();
+  renderAll();
+}
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => { haptic(); go(t.dataset.tab); });
+$("btnToOrders").onclick = () => go("orders");
+
+function onMain() {
+  if (sheetState) return addFromSheet();
+  if (view === "menu") return go("cart");
+  if (view === "cart") return cart.length ? go("checkout") : go("menu");
+  if (view === "checkout") return submitOrder();
+  if (view === "done") return go("menu");
+}
+function onBack() {
+  if (sheetState) return closeSheet();
+  go(view === "checkout" ? "cart" : "menu");
+}
+
+function updateButtons() {
+  let text = "", show = true;
+  if (sheetState) text = L("add", {s: fmt(unit(sheetState) * sheetState.qty)});
+  else if (view === "menu") { text = L("btn_cart", {n: count(), s: fmt(total())}); show = cart.length > 0; }
+  else if (view === "cart") { text = L("btn_checkout"); show = cart.length > 0; }
+  else if (view === "checkout") { text = sending ? L("btn_sending") : L("btn_order", {s: fmt(total())}); show = cart.length > 0; }
+  else if (view === "done") text = L("btn_back_menu");
+  else show = false;
+
+  if (inTg) {
+    const mb = tg.MainButton;
+    if (show) {
+      mb.setParams({text, color: "#1f4d3a", text_color: "#ffffff", is_visible: true});
+      sending ? mb.showProgress(false) : mb.hideProgress();
+    } else mb.hide();
+    (view !== "menu" || sheetState) ? tg.BackButton.show() : tg.BackButton.hide();
+  } else {
+    $("bar").classList.toggle("hidden", !show || !!sheetState);
+    $("barBtn").textContent = text;
+    $("barBtn").disabled = sending;
+  }
+}
+
+function renderAll() {
+  const n = count();
+  $("badge").textContent = n; $("badge").classList.toggle("hidden", !n);
+  if (view === "menu") renderMenu();
+  if (view === "cart") renderCart();
+  if (view === "checkout") { if (!cart.length) return go("cart"); renderCheckout(); }
+  updateButtons();
+}
+
+applyStatic();
+(async function init() {
+  try {
+    MENU = await api("/api/menu");
+    MENU.hotdogs.forEach(h => DOG[h.key] = h);
+    MENU.toppings.forEach(t => TOP[t.key] = t);
+    cart = cart.filter(e => DOG[e.item]).map(e => ({...e, top: (e.top || []).filter(t => TOP[t])}));
+    saveCart(); renderAll();
+  } catch (e) {
+    $("grid").innerHTML = `<div class="empty" style="grid-column:1/-1">⚠️ ${L("menu_fail")}<br><small>${esc(e.message)}</small></div>`;
+  }
+})();
+</script>
+</body>
+</html>

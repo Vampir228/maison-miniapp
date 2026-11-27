@@ -1,0 +1,15 @@
+﻿name = "maison-bot"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+# Адрес страницы Mini App на GitHub Pages
+WEBAPP_URL = "https://vampir228.github.io/maison-miniapp/"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "maison"
+database_id = "2a64c500-8d21-4813-a830-40caca069b8b"
+
+[observability]
+enabled = true
