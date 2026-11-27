@@ -105,6 +105,15 @@
   .st{display:inline-block;margin-top:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--cream)}
   .st.new{color:#8a5a00;background:#fbecc8}.st.accepted{color:var(--green);background:#d9eee3}
   .st.done{color:#fff;background:var(--green)}.st.rejected{color:var(--wine);background:#f4d9df}
+  .st.pay_wait{color:#8a5a00;background:#fbecc8}.st.pay_check{color:#2b5c8a;background:#dce9f6}
+  .paycard{margin-top:10px;padding:14px;border-radius:16px;color:#fff;background:linear-gradient(135deg,#1f4d3a,#2f6b52);text-align:left}
+  .paycard .lbl{font-size:12px;opacity:.8}
+  .paycard .num{font-size:22px;font-weight:700;letter-spacing:1px;margin:6px 0 4px;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .paycard .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .paycard .cp{padding:7px 12px;border-radius:10px;background:rgba(255,255,255,.18);color:#fff;font-weight:600;font-size:13px;white-space:nowrap}
+  .paycard .amt{margin-top:10px;font-size:14px}
+  .hint{font-size:13px;color:var(--muted);margin-top:8px;text-align:left}
+  .ord .btn{margin-top:8px;padding:10px;font-size:14px}
   .done-v{text-align:center;padding:40px 20px}
   .done-v .big{font-size:64px}
   .done-v h2{color:var(--green);font-size:26px;margin:8px 0}
@@ -167,8 +176,9 @@
         <label class="f" data-i18n="f_payment"></label>
         <div class="seg" id="segPay">
           <button data-v="cash" class="on">💵 <span data-i18n="cash"></span></button>
-          <button data-v="card">💳 <span data-i18n="card"></span></button>
+          <button data-v="card" id="payCardBtn" class="hidden">💳 <span data-i18n="card"></span></button>
         </div>
+        <div id="cardBlock" class="hidden"></div>
         <label class="f" data-i18n="f_comment"></label>
         <textarea class="inp" id="fComment" rows="2" maxlength="500" data-i18n-ph="ph_comment"></textarea>
       </div>
@@ -179,7 +189,8 @@
     <section id="v-done" class="done-v hidden">
       <div class="big">🎉</div>
       <h2 id="doneTitle"></h2>
-      <p data-i18n-html="done_text"></p>
+      <p id="doneText"></p>
+      <div id="payBox"></div>
       <br><button class="btn ghost" id="btnToOrders" data-i18n="my_orders"></button>
     </section>
 
@@ -190,6 +201,7 @@
   <div class="sheet" id="sheet"></div>
   <div class="bar hidden" id="bar"><button class="btn" id="barBtn"></button></div>
   <div class="toast" id="toast"></div>
+  <input type="file" id="fileRc" accept="image/*,application/pdf" hidden>
 
 <script>
 const tg = window.Telegram && Telegram.WebApp;
@@ -206,7 +218,13 @@ const I18N = {
     cart_empty: "Корзина пуста", open_menu: "Открыть меню", no_tops: "без топпингов", edit_tops: "✏️ изменить топпинги", save: "Сохранить · {s}", saved: "✅ Изменения сохранены", remove: "Убрать из корзины", total: "Итого", add_more: "+ Добавить ещё",
     f_name: "Имя", ph_name: "Как к вам обращаться?", f_phone: "Телефон", from_tg: "Из Telegram",
     f_receive: "Получение", delivery: "Доставка", pickup: "Самовывоз", f_address: "Адрес",
-    ph_address: "Улица, дом, подъезд, ориентир", geo_btn: "📍 Гео", f_payment: "Оплата", cash: "Наличными", card: "Картой",
+    ph_address: "Улица, дом, подъезд, ориентир", geo_btn: "📍 Гео", f_payment: "Оплата", cash: "Наличными", card: "На карту",
+    card_lbl: "Перевод на карту", copy: "Копировать", copied: "✅ Номер карты скопирован", to_pay: "К оплате: <b>{s}</b>",
+    card_hint: "Оформите заказ, переведите сумму на эту карту и прикрепите чек. Менеджер проверит поступление денег и подтвердит заказ.",
+    pay_title: "Заказ №{id} оформлен!", pay_text: "Осталось оплатить: переведите <b>{s}</b> на карту и прикрепите чек (скриншот перевода).",
+    attach: "📎 Прикрепить чек", attach_more: "📎 Отправить другой чек", uploading: "Отправляем чек…",
+    receipt_sent: "✅ Чек отправлен! Менеджер проверит оплату — ответ придёт в чат с ботом.",
+    receipt_alt: "Можно также отправить фото чека прямо в чат с ботом.", e_file: "Пришлите фото или PDF до 10 МБ",
     f_comment: "Комментарий", ph_comment: "Без лука, позвонить заранее…",
     delivery_note: "Стоимость доставки уточнит оператор",
     geo_ok: "📍 Геолокация получена — курьер увидит точку на карте",
@@ -220,6 +238,7 @@ const I18N = {
     orders_not_tg: "Заказы видны, когда приложение открыто через Telegram-бота", loading: "Загрузка…",
     refresh: "↻ Обновить", orders_empty: "Заказов пока нет — самое время попробовать!", retry: "Повторить",
     st_new: "🆕 Новый", st_accepted: "✅ Принят, готовится", st_done: "🏁 Готов / передан", st_rejected: "🚫 Отклонён",
+    st_pay_wait: "💳 Ждёт оплату", st_pay_check: "🧾 Чек на проверке",
     btn_cart: "Корзина · {n} шт · {s}", btn_checkout: "Оформить заказ", btn_sending: "Отправляем…",
     btn_order: "Заказать · {s}", btn_back_menu: "Вернуться в меню", menu_fail: "Не удалось загрузить меню",
   },
@@ -230,7 +249,13 @@ const I18N = {
     cart_empty: "Savat bo'sh", open_menu: "Menyuni ochish", no_tops: "toppingsiz", edit_tops: "✏️ toppinglarni o'zgartirish", save: "Saqlash · {s}", saved: "✅ O'zgarishlar saqlandi", remove: "Savatdan olib tashlash", total: "Jami", add_more: "+ Yana qo'shish",
     f_name: "Ism", ph_name: "Sizga qanday murojaat qilaylik?", f_phone: "Telefon", from_tg: "Telegramdan",
     f_receive: "Olish usuli", delivery: "Yetkazib berish", pickup: "Olib ketish", f_address: "Manzil",
-    ph_address: "Ko'cha, uy, podyezd, mo'ljal", geo_btn: "📍 Geo", f_payment: "To'lov", cash: "Naqd", card: "Karta",
+    ph_address: "Ko'cha, uy, podyezd, mo'ljal", geo_btn: "📍 Geo", f_payment: "To'lov", cash: "Naqd", card: "Kartaga",
+    card_lbl: "Kartaga o'tkazma", copy: "Nusxalash", copied: "✅ Karta raqami nusxalandi", to_pay: "To'lov: <b>{s}</b>",
+    card_hint: "Buyurtma bering, summani shu kartaga o'tkazing va chekni biriktiring. Menejer pul tushganini tekshirib, buyurtmani tasdiqlaydi.",
+    pay_title: "№{id} buyurtma rasmiylashtirildi!", pay_text: "To'lov qoldi: <b>{s}</b> ni kartaga o'tkazing va chekni (o'tkazma skrinshotini) biriktiring.",
+    attach: "📎 Chekni biriktirish", attach_more: "📎 Boshqa chek yuborish", uploading: "Chek yuborilmoqda…",
+    receipt_sent: "✅ Chek yuborildi! Menejer to'lovni tekshiradi — javob bot chatiga keladi.",
+    receipt_alt: "Chek rasmini to'g'ridan-to'g'ri bot chatiga ham yuborishingiz mumkin.", e_file: "10 MB gacha rasm yoki PDF yuboring",
     f_comment: "Izoh", ph_comment: "Piyozsiz, oldindan qo'ng'iroq qiling…",
     delivery_note: "Yetkazib berish narxini operator aniqlashtiradi",
     geo_ok: "📍 Geolokatsiya olindi — kuryer xaritada nuqtani ko'radi",
@@ -244,6 +269,7 @@ const I18N = {
     orders_not_tg: "Buyurtmalar ilova Telegram-bot orqali ochilganda ko'rinadi", loading: "Yuklanmoqda…",
     refresh: "↻ Yangilash", orders_empty: "Hozircha buyurtmalar yo'q — tatib ko'rish vaqti keldi!", retry: "Qayta urinish",
     st_new: "🆕 Yangi", st_accepted: "✅ Qabul qilindi, tayyorlanmoqda", st_done: "🏁 Tayyor / topshirildi", st_rejected: "🚫 Rad etildi",
+    st_pay_wait: "💳 To'lov kutilmoqda", st_pay_check: "🧾 Chek tekshirilmoqda",
     btn_cart: "Savat · {n} ta · {s}", btn_checkout: "Buyurtma berish", btn_sending: "Yuborilmoqda…",
     btn_order: "Buyurtma · {s}", btn_back_menu: "Menyuga qaytish", menu_fail: "Menyuni yuklab bo'lmadi",
   },
@@ -276,14 +302,14 @@ document.querySelectorAll("#langSw button").forEach(b => b.onclick = () => {
   applyStatic();
   if (sheetState) renderSheet();
   if (view === "orders") renderOrders();
-  if (view === "done" && lastOrderId) $("doneTitle").textContent = L("done_title", {id: lastOrderId});
+  if (view === "done") renderDone();
   renderAll();
 });
 
 let MENU = {hotdogs: [], toppings: []};
 let DOG = {}, TOP = {};
 let cart = JSON.parse(localStorage.getItem("maison_cart") || "[]");
-let view = "menu", sheetState = null, sending = false, lastOrderId = null;
+let view = "menu", sheetState = null, sending = false, lastOrder = null, uploading = false;
 const form = {delivery: true, payment: "cash", location: null};
 
 if (tg) {
@@ -422,6 +448,86 @@ function renderCheckout() {
     `<div class="sum"><span>${L("total")}</span><span>${fmt(total())}</span></div>` +
     (form.delivery ? `<small style="color:var(--muted)">${L("delivery_note")}</small><div style="height:8px"></div>` : "");
   $("addrBlock").classList.toggle("hidden", !form.delivery);
+  const card = form.payment === "card" && MENU.card;
+  $("cardBlock").classList.toggle("hidden", !card);
+  if (card) {
+    $("cardBlock").innerHTML = cardHtml(total()) + `<div class="hint">${L("card_hint")}</div>`;
+    bindCopy($("cardBlock"));
+  }
+}
+
+// ---------- оплата переводом ----------
+const cardNum = n => String(n).replace(/\D/g, "").replace(/(\d{4})(?=\d)/g, "$1 ");
+function cardHtml(sum) {
+  const c = MENU.card;
+  return `<div class="paycard"><div class="lbl">💳 ${L("card_lbl")}</div>
+    <div class="num">${esc(cardNum(c.number))}</div>
+    <div class="row"><div class="lbl">${esc(c.holder)}</div><button class="cp" type="button">📋 ${L("copy")}</button></div>
+    <div class="amt">${L("to_pay", {s: fmt(sum)})}</div></div>`;
+}
+function bindCopy(root) {
+  root.querySelectorAll(".cp").forEach(b => b.onclick = () => {
+    const text = String(MENU.card.number).replace(/\D/g, "");
+    const fallback = () => {
+      const ta = document.createElement("textarea"); ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); } catch (e) {} ta.remove();
+    };
+    (navigator.clipboard ? navigator.clipboard.writeText(text).catch(fallback) : Promise.resolve(fallback()))
+      .then(() => { haptic("soft"); toast(L("copied")); });
+  });
+}
+
+let receiptFor = null;
+function pickReceipt(id) {
+  if (uploading) return;
+  receiptFor = id; $("fileRc").value = ""; $("fileRc").click();
+}
+$("fileRc").onchange = async () => {
+  const f = $("fileRc").files[0];
+  if (!f || !receiptFor) return;
+  const id = receiptFor;
+  try {
+    const file = await shrink(f);
+    if (!/^image\/|^application\/pdf$/.test(file.type) || file.size > 10 * 1024 * 1024) throw new Error(L("e_file"));
+    uploading = true; toast(L("uploading")); refreshPayUi();
+    await api("/api/receipt?id=" + id, {method: "POST", body: file, headers: {"Content-Type": file.type}});
+    try { tg.HapticFeedback.notificationOccurred("success"); } catch (e) {}
+    if (lastOrder && lastOrder.id === id) lastOrder.sent = true;
+    toast(L("receipt_sent"));
+  } catch (e) {
+    try { tg.HapticFeedback.notificationOccurred("error"); } catch (x) {}
+    toast("⚠️ " + e.message);
+  } finally { uploading = false; refreshPayUi(); }
+};
+function refreshPayUi() {
+  if (view === "done") renderDone();
+  if (view === "orders") renderOrders();
+}
+/** Большие фото ужимаем до ~2000px JPEG, чтобы чек быстро ушёл даже по мобильному интернету. */
+function shrink(f) {
+  if (!/^image\/(jpeg|png|webp)$/.test(f.type) || f.size < 1.5 * 1024 * 1024) return Promise.resolve(f);
+  return new Promise(res => {
+    const img = new Image(), url = URL.createObjectURL(f);
+    img.onload = () => {
+      const k = Math.min(1, 2000 / Math.max(img.width, img.height));
+      const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      c.toBlob(b => res(b && b.size < f.size ? b : f), "image/jpeg", 0.85);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); res(f); };
+    img.src = url;
+  });
+}
+
+function renderDone() {
+  if (!lastOrder) return;
+  const o = lastOrder, pay = o.status === "pay_wait" && MENU.card;
+  $("doneTitle").textContent = L(pay ? "pay_title" : "done_title", {id: o.id});
+  $("doneText").innerHTML = pay ? (o.sent ? L("receipt_sent") : L("pay_text", {s: fmt(o.total)})) : L("done_text");
+  $("payBox").innerHTML = pay ? cardHtml(o.total) +
+    `<br><button class="btn" id="btnRc" ${uploading ? "disabled" : ""}>${uploading ? L("uploading") : L(o.sent ? "attach_more" : "attach")}</button>
+     <div class="hint" style="text-align:center">${L("receipt_alt")}</div>` : "";
+  if (pay) { bindCopy($("payBox")); $("btnRc").onclick = () => pickReceipt(o.id); }
 }
 function bindSeg(id, set) {
   $(id).querySelectorAll("button").forEach(b => b.onclick = () => {
@@ -482,8 +588,7 @@ async function submitOrder() {
       payment: form.payment, comment: $("fComment").value.trim(), items: cart,
     })});
     cart = []; saveCart(); $("fComment").value = ""; form.location = null; $("geoOk").classList.add("hidden");
-    lastOrderId = r.id;
-    $("doneTitle").textContent = L("done_title", {id: r.id});
+    lastOrder = {id: r.id, total: r.total, status: r.status, sent: false};
     try { tg.HapticFeedback.notificationOccurred("success"); } catch (e) {}
     go("done");
   } catch (e) { err(e.message); }
@@ -503,9 +608,13 @@ async function renderOrders() {
       <div class="h"><span>№${o.id}</span><span>${fmt(o.total)}</span></div>
       <small>${esc(o.created)} · ${(o.delivery ? L("delivery") : L("pickup")).toLowerCase()}</small>
       <div style="font-size:13px;margin-top:4px">${o.items.map(itemLine).join("<br>")}</div>
-      <span class="st ${o.status}">${L("st_" + o.status)}</span></div>`).join("")}</div>
+      <span class="st ${o.status}">${L("st_" + o.status)}</span>
+      ${o.payment === "card" && ["pay_wait", "pay_check"].includes(o.status) && MENU.card
+        ? `<button class="btn ghost" data-rc="${o.id}" ${uploading ? "disabled" : ""}>${uploading ? L("uploading") : L(o.status === "pay_check" ? "attach_more" : "attach")}</button>` : ""}
+      </div>`).join("")}</div>
       <button class="btn ghost" onclick="renderOrders()">${L("refresh")}</button>`
       : `<div class="empty"><div class="big">🌭</div><p>${L("orders_empty")}</p></div>`;
+    $("v-orders").querySelectorAll("[data-rc]").forEach(b => b.onclick = () => pickReceipt(+b.dataset.rc));
   } catch (e) { $("v-orders").innerHTML = `<div class="empty">⚠️ ${esc(e.message)}<br><br><button class="btn ghost" onclick="renderOrders()">${L("retry")}</button></div>`; }
 }
 
@@ -516,6 +625,7 @@ function go(v) {
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.tab === v || (v === "checkout" && t.dataset.tab === "cart")));
   if (v === "orders") renderOrders();
   if (v === "checkout") renderCheckout();
+  if (v === "done") renderDone();
   renderAll();
 }
 document.querySelectorAll(".tab").forEach(t => t.onclick = () => { haptic(); go(t.dataset.tab); });
@@ -571,6 +681,7 @@ applyStatic();
     MENU = await api("/api/menu");
     MENU.hotdogs.forEach(h => DOG[h.key] = h);
     MENU.toppings.forEach(t => TOP[t.key] = t);
+    $("payCardBtn").classList.toggle("hidden", !MENU.card);
     cart = cart.filter(e => DOG[e.item]).map(e => ({...e, top: (e.top || []).filter(t => TOP[t])}));
     saveCart(); renderAll();
   } catch (e) {

@@ -5,8 +5,10 @@
 //  GET  /api/menu     — меню для приложения
 //  POST /api/order    — новый заказ (проверяется подпись Telegram initData)
 //  GET  /api/orders   — заказы текущего клиента
+//  POST /api/receipt?id=N — чек об оплате переводом (тело — файл картинки или PDF)
 //
-// Секреты (wrangler secret put): BOT_TOKEN, WEBHOOK_SECRET, ADMIN_IDS.
+// Секреты (wrangler secret put): BOT_TOKEN, WEBHOOK_SECRET, ADMIN_IDS,
+//   CARD_NUMBER и CARD_HOLDER — карта для оплаты переводом (не заданы — оплата картой скрыта).
 // Переменные (wrangler.toml): WEBAPP_URL — адрес страницы на GitHub Pages.
 
 import { HOTDOGS, TOPPINGS, PHONE, INSTAGRAM } from "./menu.js";
@@ -22,7 +24,7 @@ export default {
       if (url.pathname === "/setup" && request.method === "POST") return await setup(request, env);
       if (url.pathname.startsWith("/api/")) {
         if (request.method === "OPTIONS") return cors(env, new Response(null, { status: 204 }));
-        return cors(env, await api(url.pathname, request, env, ctx));
+        return cors(env, await api(url.pathname, request, env, ctx, url));
       }
       if (url.pathname === "/") return new Response("MAISON bot is running 🌭");
       return new Response("Not found", { status: 404 });
@@ -59,6 +61,23 @@ const appUrl = (env, lang) => `${env.WEBAPP_URL.replace(/\/$/, "")}/?lang=${norm
 function nowTashkent() {
   return new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 16).replace("T", " ");
 }
+
+/** Запрос к Telegram с файлом (multipart). */
+async function tgForm(env, method, fields, fileField, file, filename) {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(fields)) fd.append(k, typeof v === "object" ? JSON.stringify(v) : String(v));
+  fd.append(fileField, file, filename);
+  const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, { method: "POST", body: fd });
+  const data = await r.json();
+  if (!data.ok) console.warn(`${method} failed: ${data.description}`);
+  return data;
+}
+
+const cardInfo = env => env.CARD_NUMBER ? { number: String(env.CARD_NUMBER).trim(), holder: String(env.CARD_HOLDER || "").trim() } : null;
+const payInfo = (env, o) => {
+  const c = cardInfo(env);
+  return c ? t(o.lang, "pay_info", { total: fmt(o.total, o.lang), number: esc(c.number), holder: esc(c.holder) }) : "";
+};
 
 async function tg(env, method, payload) {
   const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
@@ -123,6 +142,12 @@ function orderText(o, forAdmin = false) {
 }
 
 function adminKb(o) {
+  const reject = { text: "🚫 Отклонить заказ", callback_data: `adm:rejected:${o.id}` };
+  if (o.status === "pay_wait") return { inline_keyboard: [
+    [{ text: "✅ Деньги пришли — принять", callback_data: `adm:paid:${o.id}` }], [reject]] };
+  if (o.status === "pay_check") return { inline_keyboard: [
+    [{ text: "✅ Деньги пришли — принять", callback_data: `adm:paid:${o.id}` }],
+    [{ text: "❌ Денег нет", callback_data: `adm:nopay:${o.id}` }], [reject]] };
   if (o.status === "new") return { inline_keyboard: [[
     { text: "✅ Принять", callback_data: `adm:accepted:${o.id}` },
     { text: "🚫 Отклонить", callback_data: `adm:rejected:${o.id}` },
@@ -181,6 +206,11 @@ async function handleUpdate(env, update) {
     }
     if (msg.contact || msg.web_app_data) return; // контакт из «Взять из Telegram» в приложении
     const lang = await getLang(env, user);
+    if (msg.photo || msg.document) {
+      const row = await env.DB.prepare("SELECT id FROM orders WHERE user_id = ? AND status IN ('pay_wait','pay_check') ORDER BY id DESC LIMIT 1")
+        .bind(user.id).first();
+      if (row) return receiptFromChat(env, row.id, msg);
+    }
     return tg(env, "sendMessage", { chat_id, text: t(lang, "fallback"),
       reply_markup: { inline_keyboard: [[{ text: t(lang, "open"), web_app: { url: appUrl(env, lang) } }]] } });
   }
@@ -202,12 +232,21 @@ async function handleUpdate(env, update) {
   }
 }
 
+const ADMIN_ACTIONS = {
+  accepted: { to: "accepted", from: ["new"] },
+  rejected: { to: "rejected", from: ["new", "pay_wait", "pay_check"] },
+  done: { to: "done", from: ["accepted"] },
+  paid: { to: "accepted", from: ["pay_wait", "pay_check"], answer: "💰 Оплата подтверждена, заказ принят" },
+  nopay: { to: "pay_wait", from: ["pay_check"], answer: "Клиенту написали, что денег нет" },
+};
+
 async function adminAction(env, cb) {
   const answer = (text, alert = false) => tg(env, "answerCallbackQuery", { callback_query_id: cb.id, text, show_alert: alert });
   if (!adminIds(env).includes(cb.from.id)) return answer("Нет доступа", true);
-  const [, status, idStr] = cb.data.split(":");
-  const allowedFrom = { accepted: ["new"], rejected: ["new"], done: ["accepted"] }[status];
-  if (!allowedFrom) return answer("Неизвестное действие", true);
+  const [, action, idStr] = cb.data.split(":");
+  const act = Object.hasOwn(ADMIN_ACTIONS, action) ? ADMIN_ACTIONS[action] : null;
+  if (!act) return answer("Неизвестное действие", true);
+  const status = act.to, allowedFrom = act.from;
   // атомарно: статус меняется, только если заказ ещё в нужном состоянии (два админа не нажмут одновременно)
   const res = await env.DB.prepare(
     `UPDATE orders SET status = ? WHERE id = ? AND status IN (${allowedFrom.map(() => "?").join(",")})`
@@ -215,18 +254,83 @@ async function adminAction(env, cb) {
   const o = await loadOrder(env, Number(idStr));
   if (!o) return answer("Заказ не найден", true);
   if (!res.meta.changes) return answer(`Уже: ${STATUS_ADMIN[o.status]}`, true);
-  await answer(STATUS_ADMIN[status]);
+  await answer(act.answer || STATUS_ADMIN[status]);
 
   const who = esc(cb.from.first_name || "админ");
   const text = orderText(o, true) + `\n<i>— ${who}</i>`;
   for (const [chat_id, message_id] of o.admin_msgs || []) {
     await tg(env, "editMessageText", { chat_id, message_id, text, parse_mode: "HTML", reply_markup: adminKb(o) });
   }
+  await updateReceiptMsgs(env, o, `\n<i>— ${who}</i>`);
   const lang = normLang(o.lang);
   const notice = status === "done"
     ? t(lang, o.delivery ? "done_delivery" : "done_pickup", { id: o.id })
-    : t(lang, status, { id: o.id, phone: PHONE });
+    : t(lang, ["paid", "nopay"].includes(action) ? action : status, { id: o.id, phone: PHONE });
   await tg(env, "sendMessage", { chat_id: o.user_id, text: notice });
+}
+
+// ---------- чеки об оплате ----------
+const receiptCaption = o =>
+  `🧾 <b>Чек к заказу №${o.id}</b>\nСумма заказа: <b>${fmt(o.total)}</b>\n👤 ${esc(o.name)} · ${esc(o.phone)}\n` +
+  `Статус: <b>${STATUS_ADMIN[o.status]}</b>`;
+
+async function updateReceiptMsgs(env, o, suffix = "") {
+  for (const [chat_id, message_id] of o.receipt_msgs || []) {
+    await tg(env, "editMessageCaption", { chat_id, message_id, caption: receiptCaption(o) + suffix, parse_mode: "HTML",
+      reply_markup: adminKb(o) });
+  }
+}
+
+/** Ставит заказу «чек на проверке», рассылает чек админам (send(aid, caption, kb) → ответ Telegram), сообщает клиенту. */
+async function deliverReceipt(env, id, send) {
+  const res = await env.DB.prepare("UPDATE orders SET status = 'pay_check' WHERE id = ? AND status IN ('pay_wait','pay_check')")
+    .bind(id).run();
+  if (!res.meta.changes) return false;
+  const o = await loadOrder(env, id);
+  // со старых чеков по этому заказу убираем кнопки — админ жмёт на свежем
+  for (const [chat_id, message_id] of o.receipt_msgs || []) {
+    await tg(env, "editMessageReplyMarkup", { chat_id, message_id, reply_markup: { inline_keyboard: [] } });
+  }
+  const msgs = [];
+  for (const aid of adminIds(env)) {
+    const m = await send(aid, receiptCaption(o), adminKb(o));
+    if (m.ok) msgs.push([aid, m.result.message_id]);
+  }
+  for (const [chat_id, message_id] of o.admin_msgs || []) {
+    await tg(env, "editMessageText", { chat_id, message_id, text: orderText(o, true), parse_mode: "HTML",
+      disable_web_page_preview: true, reply_markup: adminKb(o) });
+  }
+  const { id: _id, user_id, status, created, ...data } = o;
+  data.receipt_msgs = msgs;
+  await env.DB.prepare("UPDATE orders SET data = ? WHERE id = ?").bind(JSON.stringify(data), id).run();
+  await tg(env, "sendMessage", { chat_id: user_id, text: t(o.lang, "receipt_ok", { id }) });
+  return true;
+}
+
+function receiptFromChat(env, id, msg) {
+  return deliverReceipt(env, id, (aid, caption, reply_markup) => tg(env, "copyMessage", {
+    chat_id: aid, from_chat_id: msg.chat.id, message_id: msg.message_id, caption, parse_mode: "HTML", reply_markup }));
+}
+
+async function apiReceipt(request, env, url) {
+  const lang = normLang(request.headers.get("X-Lang"));
+  const user = await authUser(env, request.headers.get("X-Init-Data"), lang);
+  const id = Number(url.searchParams.get("id"));
+  const row = await env.DB.prepare("SELECT user_id, status FROM orders WHERE id = ?").bind(id || 0).first();
+  if (!row || row.user_id !== user.id) throw new ApiError(t(lang, "e_order"), 404);
+  if (!["pay_wait", "pay_check"].includes(row.status)) throw new ApiError(t(lang, "e_not_wait"), 409);
+  const type = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+  const isPhoto = ["image/jpeg", "image/png", "image/webp"].includes(type);
+  if (!isPhoto && !type.startsWith("image/") && type !== "application/pdf") throw new ApiError(t(lang, "e_file"));
+  const buf = await request.arrayBuffer();
+  if (!buf.byteLength || buf.byteLength > 10 * 1024 * 1024) throw new ApiError(t(lang, "e_file"));
+  const file = new Blob([buf], { type });
+  const ext = type === "application/pdf" ? "pdf" : (type.split("/")[1] || "jpg").replace(/[^a-z0-9]/g, "");
+  const ok = await deliverReceipt(env, id, (aid, caption, reply_markup) => isPhoto
+    ? tgForm(env, "sendPhoto", { chat_id: aid, caption, parse_mode: "HTML", reply_markup }, "photo", file, `receipt_${id}.${ext}`)
+    : tgForm(env, "sendDocument", { chat_id: aid, caption, parse_mode: "HTML", reply_markup }, "document", file, `receipt_${id}.${ext}`));
+  if (!ok) throw new ApiError(t(lang, "e_not_wait"), 409);
+  return json({ ok: true, status: "pay_check" });
 }
 
 // ---------- API для Mini App ----------
@@ -259,9 +363,10 @@ class ApiError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
 }
 
-async function api(path, request, env, ctx) {
+async function api(path, request, env, ctx, url) {
   try {
-    if (path === "/api/menu" && request.method === "GET") return apiMenu();
+    if (path === "/api/menu" && request.method === "GET") return apiMenu(env);
+    if (path === "/api/receipt" && request.method === "POST") return await apiReceipt(request, env, url);
     if (path === "/api/order" && request.method === "POST") return await apiOrder(request, env, ctx);
     if (path === "/api/orders" && request.method === "GET") return await apiOrders(request, env);
     return json({ error: "Not found" }, 404);
@@ -271,12 +376,13 @@ async function api(path, request, env, ctx) {
   }
 }
 
-function apiMenu() {
+function apiMenu(env) {
   return json({
     hotdogs: Object.entries(HOTDOGS).map(([key, v]) => ({ key, ...v, img: `img/${key}.jpg` })),
     toppings: Object.entries(TOPPINGS).map(([key, v]) => ({ key, ...v })),
     phone: PHONE,
     instagram: INSTAGRAM,
+    card: cardInfo(env),
   });
 }
 
@@ -323,7 +429,7 @@ async function apiOrder(request, env, ctx) {
   const o = {
     username: user.username || null,
     name, phone, delivery, address, location,
-    payment_key: body.payment === "card" ? "card" : "cash",
+    payment_key: body.payment === "card" && cardInfo(env) ? "card" : "cash",
     comment: String(body.comment || "").trim().slice(0, 500) || null,
     items,
     total: cartTotal(items),
@@ -331,12 +437,13 @@ async function apiOrder(request, env, ctx) {
     admin_msgs: [],
   };
   const created = nowTashkent();
-  const row = await env.DB.prepare("INSERT INTO orders (user_id, status, created, data) VALUES (?, 'new', ?, ?) RETURNING id")
-    .bind(user.id, created, JSON.stringify(o)).first();
-  Object.assign(o, { id: row.id, user_id: user.id, status: "new", created });
+  const status = o.payment_key === "card" ? "pay_wait" : "new";
+  const row = await env.DB.prepare("INSERT INTO orders (user_id, status, created, data) VALUES (?, ?, ?, ?) RETURNING id")
+    .bind(user.id, status, created, JSON.stringify(o)).first();
+  Object.assign(o, { id: row.id, user_id: user.id, status, created });
   await setLang(env, user.id, lang);
   ctx.waitUntil(dispatchOrder(env, o).catch(e => console.error("dispatch failed", e.stack || e)));
-  return json({ id: o.id, total: o.total });
+  return json({ id: o.id, total: o.total, status });
 }
 
 async function dispatchOrder(env, o) {
@@ -353,7 +460,7 @@ async function dispatchOrder(env, o) {
   const { id, user_id, status, created, ...data } = o;
   await env.DB.prepare("UPDATE orders SET data = ? WHERE id = ?").bind(JSON.stringify(data), id).run();
   await tg(env, "sendMessage", { chat_id: user_id, parse_mode: "HTML", disable_web_page_preview: true,
-    text: orderText(o) + "\n\n" + t(o.lang, "thanks") });
+    text: orderText(o) + "\n\n" + (o.status === "pay_wait" ? payInfo(env, o) : t(o.lang, "thanks")) });
 }
 
 async function apiOrders(request, env) {
@@ -363,7 +470,7 @@ async function apiOrders(request, env) {
     .bind(user.id).all();
   return json({ orders: results.map(r => {
     const d = JSON.parse(r.data);
-    return { id: r.id, created: r.created, status: r.status, total: d.total, delivery: d.delivery,
+    return { id: r.id, created: r.created, status: r.status, total: d.total, delivery: d.delivery, payment: d.payment_key,
       items: d.items.map(e => ({ item: e.item, qty: e.qty, top: e.top })) };
   }) });
 }
