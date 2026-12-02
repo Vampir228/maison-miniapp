@@ -215,12 +215,63 @@ function collapseLines(products) {
 const itemsText = items => items.map(e => `${HOTDOGS[e.item]?.name || e.item}` +
   (e.top.length ? " + " + e.top.map(k => TOPPINGS[k]?.name || k).join(", ") : "") + ` ×${e.qty}`).join("; ");
 
-/** Создаёт онлайн-заказ на кассе. Возвращает { id } или бросает ошибку с понятным текстом. */
-export async function posterCreateOrder(env, o, { pay = "cash" } = {}) {
+/**
+ * Чек сразу в списке «Заказы» на кассе (POST /api/orders), ждёт подтверждения кассира (autoAccept: false).
+ * Цены здесь — в сумах (не в тийинах), модификаторы — массив {id, count}.
+ */
+async function createCheck(env, map, o, products, comment) {
+  const client = { firstName: o.name || "", phone: o.phone || "" };
+  if (o.delivery) {
+    client.address = { street: o.address || "" };
+    if (o.location) {
+      [client.address.lat, client.address.lng] = o.location.map(String);
+      client.address.comment = `https://maps.google.com/?q=${o.location[0]},${o.location[1]}`;
+    }
+  }
+  const body = {
+    spotId: map.spotId,
+    serviceMode: o.delivery ? 3 : 2,
+    autoAccept: String(env.POSTER_AUTO_ACCEPT || "") === "1",
+    client,
+    comment,
+    products: products.map(p => {
+      const line = { id: p.product_id, count: p.count };
+      if (p.modification) line.modification = JSON.parse(p.modification).map(x => ({ id: x.m, count: x.a }));
+      if (p.price != null) line.price = p.price / 100;
+      return line;
+    }),
+  };
+  const resp = await call(env, "orders", { body });
+  return Number(resp.id || resp.transaction_id);
+}
+
+/**
+ * Создаёт заказ на кассе: чеком в «Заказах» (по умолчанию), а если касса так не принимает — онлайн-заказом.
+ * Возвращает { id, kind: "check" | "incoming", missing } или бросает ошибку с понятным текстом.
+ */
+export async function posterCreateOrder(env, o, opts = {}) {
   const map = await posterMap(env);
   const { products, missing } = buildProducts(map, o.items);
   if (!products.length) throw new Error("ни одна позиция не найдена в меню Poster — проверьте /poster");
   if (map.packaging) products.push({ product_id: map.packaging.id, count: 1, price: 0 }); // крафт-пакет — бесплатно
+  const comment = orderComment(env, o, opts.pay, missing);
+  if (String(env.POSTER_MODE || "check") === "check") {
+    try {
+      return { id: await createCheck(env, map, o, products, comment), kind: "check", missing: missing.length };
+    } catch (e) {
+      if (e.code === 99) {
+        try {
+          return { id: await createCheck(env, map, o, collapseLines(products), comment + ". СОСТАВ: " + itemsText(o.items)),
+            kind: "check", missing: missing.length };
+        } catch (e2) { console.warn(`Poster чек, заказ №${o.id}:`, e2.message); }
+      } else if (opts.checkOnly) throw e;
+      else console.warn(`Poster чек, заказ №${o.id}:`, e.message, "— отправляю онлайн-заказом");
+    }
+  }
+  return { ...(await createIncoming(env, map, o, products, missing, opts)), kind: "incoming" };
+}
+
+function orderComment(env, o, pay = "cash", missing = []) {
   const sum = Number(o.total || 0).toLocaleString("ru-RU").replace(/\s/g, " ");
   const card = String(env.CARD_NUMBER || "").replace(/\D/g, "").slice(-4);
   const PAY = {
@@ -229,9 +280,15 @@ export async function posterCreateOrder(env, o, { pay = "cash" } = {}) {
     card_check: `ПЕРЕВОД НА КАРТУ${card ? " *" + card : ""}: клиент прислал чек. Сверьте поступление ${sum} сум ` +
       "и только потом ПРИМИТЕ заказ. Денег нет — ОТКЛОНИТЕ",
   };
-  const comment = [`Telegram-бот, заказ №${o.id}`, PAY[pay] || PAY.cash];
-  if (o.comment) comment.push(`Комментарий: ${o.comment}`);
-  if (missing.length) comment.push("ДОБАВИТЬ ВРУЧНУЮ: " + missing.join("; "));
+  const c = [`Telegram-бот, заказ №${o.id}`, PAY[pay] || PAY.cash];
+  if (o.comment) c.push(`Комментарий: ${o.comment}`);
+  if (missing.length) c.push("ДОБАВИТЬ ВРУЧНУЮ: " + missing.join("; "));
+  return c.join(". ");
+}
+
+/** Онлайн-заказ (приходит в уведомления 🔔 на кассе). */
+async function createIncoming(env, map, o, products, missing, { pay = "cash" } = {}) {
+  const comment = [orderComment(env, o, pay, missing)];
   const body = {
     spot_id: map.spotId,
     phone: o.phone,

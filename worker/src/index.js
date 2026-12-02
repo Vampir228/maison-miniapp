@@ -144,7 +144,7 @@ function orderText(o, forAdmin = false) {
   if (o.comment) p.push(`💬 ${esc(o.comment)}`);
   p.push("", o.items.map(e => "• " + lineText(e, lang)).join("\n"), "", `💰 <b>${t(lang, "total")}: ${fmt(o.total, lang)}</b>`);
   if (o.delivery) p.push(`<i>${t(lang, "delivery_note")}</i>`);
-  if (forAdmin && o.poster_id) p.push("", `🧾 Poster: онлайн-заказ <b>#${o.poster_id}</b> на кассе` +
+  if (forAdmin && o.poster_id) p.push("", `🧾 Poster: ${posterLabel(o)} на кассе` +
     (o.poster_missing ? ` · ⚠️ ${o.poster_missing} поз. добавить вручную (см. комментарий)` : ""));
   if (forAdmin && o.poster_error) p.push("", `⚠️ Poster: ${esc(o.poster_error)} — внесите заказ на кассу вручную`);
   p.push("", `${t(lang, "status")}: <b>${forAdmin ? STATUS_ADMIN[o.status] : t(lang, "st_" + o.status)}</b>`);
@@ -179,13 +179,16 @@ async function saveOrderData(env, o) {
   await env.DB.prepare("UPDATE orders SET data = ? WHERE id = ?").bind(JSON.stringify(data), id).run();
 }
 
+const posterLabel = o => o.poster_kind === "check" ? `чек <b>#${o.poster_id}</b> в «Заказах»` : `онлайн-заказ <b>#${o.poster_id}</b>`;
+
 /** Отправляет заказ на кассу Poster (если подключён); результат пишет в o.poster_id / o.poster_error. */
-async function sendToPoster(env, o, paid = false) {
+async function sendToPoster(env, o, paid = false, checkOnly = false) {
   if (!posterEnabled(env) || o.poster_id) return;
   const pay = o.payment_key === "card" ? (paid ? "card_paid" : "card_check") : "cash";
   try {
-    const r = await posterCreateOrder(env, o, { pay });
+    const r = await posterCreateOrder(env, o, { pay, checkOnly });
     o.poster_id = r.id;
+    o.poster_kind = r.kind;
     o.poster_missing = r.missing || 0;
     delete o.poster_error;
   } catch (e) {
@@ -328,7 +331,7 @@ async function applyStatus(env, id, action, whoName, answer = null) {
   if (!o) return answer && answer("Заказ не найден", true);
   if (!res.meta.changes) return answer && answer(`Уже: ${STATUS_ADMIN[o.status]}`, true);
   if (answer) {
-    if (action === "rejected" && o.poster_id) await answer(`🚫 Отклонён. Отмените онлайн-заказ #${o.poster_id} на кассе Poster`, true);
+    if (action === "rejected" && o.poster_id) await answer(`🚫 Отклонён. Удалите на кассе Poster: ${posterLabel(o).replace(/<\/?b>/g, "")}`, true);
     else await answer(act.answer || STATUS_ADMIN[status]);
   }
   if (action === "paid" && posterEnabled(env) && !o.poster_id) {
@@ -354,12 +357,26 @@ async function posterStatusSync(env) {
   if (!posterEnabled(env)) return;
   const since = new Date(Date.now() + 5 * 3600e3 - 3 * 86400e3).toISOString().slice(0, 16).replace("T", " ");
   const { results } = await env.DB.prepare(
-    "SELECT id, status, json_extract(data, '$.poster_id') AS pid FROM orders " +
+    "SELECT id, status, json_extract(data, '$.poster_id') AS pid, json_extract(data, '$.poster_kind') AS kind FROM orders " +
     "WHERE status IN ('new','pay_wait','pay_check','accepted') AND json_extract(data, '$.poster_id') IS NOT NULL AND created >= ?"
   ).bind(since).all();
   if (!results.length) return;
+  // чеки в «Заказах»: 0 ждёт подтверждения, 1 открыт (принят), 2 закрыт, 3 удалён, 4 отменён
+  for (const r of results.filter(r => r.kind === "check")) {
+    try {
+      const ts = await posterTransactionStatus(env, Number(r.pid));
+      if (ts === 3 || ts === 4) await applyStatus(env, r.id, r.status === "accepted" ? "cancelled" : "rejected", "касса Poster");
+      else if (ts === 1 || ts === 2) {
+        if (r.status === "new") await applyStatus(env, r.id, "accepted", "касса Poster");
+        else if (["pay_wait", "pay_check"].includes(r.status)) await applyStatus(env, r.id, "paid", "касса Poster");
+        if (ts === 2) await applyStatus(env, r.id, "done", "касса Poster");
+      }
+    } catch (e) { console.error(`poster sync, заказ №${r.id}:`, e.message); }
+  }
+  const legacy = results.filter(r => r.kind !== "check");
+  if (!legacy.length) return;
   const incoming = await posterIncoming(env, since.slice(0, 10) + " 00:00:00");
-  for (const r of results) {
+  for (const r of legacy) {
     const po = incoming[Number(r.pid)];
     if (!po) continue;
     try {
@@ -379,16 +396,20 @@ async function posterStatusSync(env) {
 async function posterRetry(env, id, reply, who = "") {
   const o = await loadOrder(env, id);
   if (!o) return reply("Заказ не найден");
-  if (o.poster_id) return reply(`Уже на кассе: онлайн-заказ #${o.poster_id}`);
+  if (o.poster_id && o.poster_kind === "check") return reply(`Уже на кассе: чек #${o.poster_id} в «Заказах»`);
+  const old = o.poster_id && o.poster_kind !== "check" ? o.poster_id : null;
+  if (old) { delete o.poster_id; delete o.poster_kind; }
   if (!["new", "accepted", "pay_check"].includes(o.status)) return reply(`Нельзя: заказ ${STATUS_ADMIN[o.status]}`);
-  await sendToPoster(env, o, o.status === "accepted" && o.payment_key === "card");
+  await sendToPoster(env, o, o.status === "accepted" && o.payment_key === "card", !!old);
   await saveOrderData(env, o);
   const text = orderText(o, true) + (who ? `
 <i>— ${esc(who)}</i>` : "");
   for (const [chat_id, message_id] of o.admin_msgs || []) {
     await tg(env, "editMessageText", { chat_id, message_id, text, parse_mode: "HTML", reply_markup: adminKb(o) });
   }
-  return reply(o.poster_id ? `🧾 Отправлено: онлайн-заказ #${o.poster_id} на кассе` : `⚠️ Снова ошибка: ${o.poster_error}`);
+  if (!o.poster_id && old) { o.poster_id = old; await saveOrderData(env, o); }
+  return reply(o.poster_id && o.poster_id !== old ? `🧾 Отправлено: ${posterLabel(o).replace(/<\/?b>/g, "")}` +
+    (old ? `. Старый онлайн-заказ #${old} отклоните в 🔔` : "") : `⚠️ Ошибка: ${o.poster_error}`);
 }
 
 // ---------- чеки об оплате ----------
