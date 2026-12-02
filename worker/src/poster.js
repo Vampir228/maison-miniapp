@@ -116,6 +116,21 @@ async function posterMap(env) {
   return posterSync(env);
 }
 
+/** Онлайн-заказы Poster начиная с даты (Y-m-d H:i:s) → { [id]: {status, transaction_id} }. */
+export async function posterIncoming(env, dateFrom) {
+  const list = await call(env, "incomingOrders.getIncomingOrders", { params: { date_from: dateFrom } });
+  const out = {};
+  for (const x of list || []) out[Number(x.incoming_order_id)] = { status: Number(x.status), transaction_id: Number(x.transaction_id) || 0 };
+  return out;
+}
+
+/** Статус чека: 1 открыт, 2 закрыт, 3 удалён, 4 отменён, 0 ждёт подтверждения. */
+export async function posterTransactionStatus(env, id) {
+  const r = await call(env, "dash.getTransaction", { params: { transaction_id: id } });
+  const x = Array.isArray(r) ? r[0] : r;
+  return x ? Number(x.status) : null;
+}
+
 /** Названия товаров и модификаторов в Poster — чтобы понять, как там называются топпинги. */
 export async function posterNames(env) {
   const products = (await call(env, "menu.getProducts")).filter(p => String(p.hidden ?? "0") !== "1");
@@ -201,13 +216,20 @@ const itemsText = items => items.map(e => `${HOTDOGS[e.item]?.name || e.item}` +
   (e.top.length ? " + " + e.top.map(k => TOPPINGS[k]?.name || k).join(", ") : "") + ` ×${e.qty}`).join("; ");
 
 /** Создаёт онлайн-заказ на кассе. Возвращает { id } или бросает ошибку с понятным текстом. */
-export async function posterCreateOrder(env, o, { paid = false } = {}) {
+export async function posterCreateOrder(env, o, { pay = "cash" } = {}) {
   const map = await posterMap(env);
   const { products, missing } = buildProducts(map, o.items);
   if (!products.length) throw new Error("ни одна позиция не найдена в меню Poster — проверьте /poster");
   if (map.packaging) products.push({ product_id: map.packaging.id, count: 1, price: 0 }); // крафт-пакет — бесплатно
-  const comment = [`Telegram-бот, заказ №${o.id}`,
-    paid ? "ОПЛАЧЕНО переводом на карту (проверено менеджером)" : "Оплата наличными"];
+  const sum = Number(o.total || 0).toLocaleString("ru-RU").replace(/\s/g, " ");
+  const card = String(env.CARD_NUMBER || "").replace(/\D/g, "").slice(-4);
+  const PAY = {
+    cash: "Оплата наличными",
+    card_paid: "ОПЛАЧЕНО переводом на карту (проверено)",
+    card_check: `ПЕРЕВОД НА КАРТУ${card ? " *" + card : ""}: клиент прислал чек. Сверьте поступление ${sum} сум ` +
+      "и только потом ПРИМИТЕ заказ. Денег нет — ОТКЛОНИТЕ",
+  };
+  const comment = [`Telegram-бот, заказ №${o.id}`, PAY[pay] || PAY.cash];
   if (o.comment) comment.push(`Комментарий: ${o.comment}`);
   if (missing.length) comment.push("ДОБАВИТЬ ВРУЧНУЮ: " + missing.join("; "));
   const body = {

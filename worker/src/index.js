@@ -15,7 +15,7 @@
 
 import { HOTDOGS, TOPPINGS, PHONE, INSTAGRAM } from "./menu.js";
 import { t, normLang, STATUS_ADMIN } from "./texts.js";
-import { posterEnabled, posterSync, posterReport, posterCreateOrder, posterNames } from "./poster.js";
+import { posterEnabled, posterSync, posterReport, posterCreateOrder, posterNames, posterIncoming, posterTransactionStatus } from "./poster.js";
 
 const INIT_DATA_TTL = 24 * 3600;
 
@@ -36,6 +36,10 @@ export default {
       console.error(e.stack || e);
       return cors(env, json({ error: "Server error" }, 500));
     }
+  },
+  // раз в минуту: статусы онлайн-заказов с кассы Poster (принят / отменён / чек закрыт) → клиенту и админам
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(posterStatusSync(env).catch(e => console.error("poster sync", e.stack || e)));
   },
 };
 
@@ -149,7 +153,7 @@ function orderText(o, forAdmin = false) {
 
 function adminKb(o) {
   const kb = adminKbBase(o);
-  if (o.poster_error && !o.poster_id && ["new", "accepted"].includes(o.status)) {
+  if (o.poster_error && !o.poster_id && ["new", "accepted", "pay_check"].includes(o.status)) {
     kb.inline_keyboard.push([{ text: "🔁 Отправить в Poster ещё раз", callback_data: `adm:poster:${o.id}` }]);
   }
   return kb;
@@ -178,8 +182,9 @@ async function saveOrderData(env, o) {
 /** Отправляет заказ на кассу Poster (если подключён); результат пишет в o.poster_id / o.poster_error. */
 async function sendToPoster(env, o, paid = false) {
   if (!posterEnabled(env) || o.poster_id) return;
+  const pay = o.payment_key === "card" ? (paid ? "card_paid" : "card_check") : "cash";
   try {
-    const r = await posterCreateOrder(env, o, { paid });
+    const r = await posterCreateOrder(env, o, { pay });
     o.poster_id = r.id;
     o.poster_missing = r.missing || 0;
     delete o.poster_error;
@@ -295,6 +300,8 @@ const ADMIN_ACTIONS = {
   done: { to: "done", from: ["accepted"] },
   paid: { to: "accepted", from: ["pay_wait", "pay_check"], answer: "💰 Оплата подтверждена, заказ принят" },
   nopay: { to: "pay_wait", from: ["pay_check"], answer: "Клиенту написали, что денег нет" },
+  // только с кассы Poster: чек принятого заказа удалён/отменён
+  cancelled: { to: "rejected", from: ["accepted"] },
 };
 
 async function adminAction(env, cb) {
@@ -304,22 +311,32 @@ async function adminAction(env, cb) {
   if (action === "poster") return posterRetry(env, Number(idStr), m => answer(m, true), cb.from.first_name);
   const act = Object.hasOwn(ADMIN_ACTIONS, action) ? ADMIN_ACTIONS[action] : null;
   if (!act) return answer("Неизвестное действие", true);
+  await applyStatus(env, Number(idStr), action, cb.from.first_name || "админ", answer);
+}
+
+/**
+ * Меняет статус заказа (атомарно: только из разрешённых состояний — два нажатия не сработают дважды),
+ * обновляет сообщения админов и пишет клиенту. answer — ответ на нажатие кнопки (для кассы Poster — null).
+ */
+async function applyStatus(env, id, action, whoName, answer = null) {
+  const act = ADMIN_ACTIONS[action];
   const status = act.to, allowedFrom = act.from;
-  // атомарно: статус меняется, только если заказ ещё в нужном состоянии (два админа не нажмут одновременно)
   const res = await env.DB.prepare(
     `UPDATE orders SET status = ? WHERE id = ? AND status IN (${allowedFrom.map(() => "?").join(",")})`
-  ).bind(status, Number(idStr), ...allowedFrom).run();
-  const o = await loadOrder(env, Number(idStr));
-  if (!o) return answer("Заказ не найден", true);
-  if (!res.meta.changes) return answer(`Уже: ${STATUS_ADMIN[o.status]}`, true);
-  if (action === "rejected" && o.poster_id) await answer(`🚫 Отклонён. Отмените онлайн-заказ #${o.poster_id} на кассе Poster`, true);
-  else await answer(act.answer || STATUS_ADMIN[status]);
+  ).bind(status, id, ...allowedFrom).run();
+  const o = await loadOrder(env, id);
+  if (!o) return answer && answer("Заказ не найден", true);
+  if (!res.meta.changes) return answer && answer(`Уже: ${STATUS_ADMIN[o.status]}`, true);
+  if (answer) {
+    if (action === "rejected" && o.poster_id) await answer(`🚫 Отклонён. Отмените онлайн-заказ #${o.poster_id} на кассе Poster`, true);
+    else await answer(act.answer || STATUS_ADMIN[status]);
+  }
   if (action === "paid" && posterEnabled(env) && !o.poster_id) {
     await sendToPoster(env, o, true);
     await saveOrderData(env, o);
   }
 
-  const who = esc(cb.from.first_name || "админ");
+  const who = esc(whoName);
   const text = orderText(o, true) + `\n<i>— ${who}</i>`;
   for (const [chat_id, message_id] of o.admin_msgs || []) {
     await tg(env, "editMessageText", { chat_id, message_id, text, parse_mode: "HTML", reply_markup: adminKb(o) });
@@ -332,13 +349,39 @@ async function adminAction(env, cb) {
   await tg(env, "sendMessage", { chat_id: o.user_id, text: notice });
 }
 
+/** Сверяет онлайн-заказы с кассой Poster: принят → «принят»/«оплата получена», отменён → «отклонён», чек закрыт → «готов». */
+async function posterStatusSync(env) {
+  if (!posterEnabled(env)) return;
+  const since = new Date(Date.now() + 5 * 3600e3 - 3 * 86400e3).toISOString().slice(0, 16).replace("T", " ");
+  const { results } = await env.DB.prepare(
+    "SELECT id, status, json_extract(data, '$.poster_id') AS pid FROM orders " +
+    "WHERE status IN ('new','pay_wait','pay_check','accepted') AND json_extract(data, '$.poster_id') IS NOT NULL AND created >= ?"
+  ).bind(since).all();
+  if (!results.length) return;
+  const incoming = await posterIncoming(env, since.slice(0, 10) + " 00:00:00");
+  for (const r of results) {
+    const po = incoming[Number(r.pid)];
+    if (!po) continue;
+    try {
+      if (po.status === 7) await applyStatus(env, r.id, "rejected", "касса Poster");
+      else if (po.status === 1 && r.status === "new") await applyStatus(env, r.id, "accepted", "касса Poster");
+      else if (po.status === 1 && ["pay_wait", "pay_check"].includes(r.status)) await applyStatus(env, r.id, "paid", "касса Poster");
+      else if (po.status === 1 && r.status === "accepted" && po.transaction_id) {
+        const ts = await posterTransactionStatus(env, po.transaction_id);
+        if (ts === 2) await applyStatus(env, r.id, "done", "касса Poster");
+        else if (ts === 3 || ts === 4) await applyStatus(env, r.id, "cancelled", "касса Poster");
+      }
+    } catch (e) { console.error(`poster sync, заказ №${r.id}:`, e.message); }
+  }
+}
+
 /** Повторная отправка заказа на кассу (кнопка у админа или /poster N). */
 async function posterRetry(env, id, reply, who = "") {
   const o = await loadOrder(env, id);
   if (!o) return reply("Заказ не найден");
   if (o.poster_id) return reply(`Уже на кассе: онлайн-заказ #${o.poster_id}`);
-  if (!["new", "accepted"].includes(o.status)) return reply(`Нельзя: заказ ${STATUS_ADMIN[o.status]}`);
-  await sendToPoster(env, o, o.payment_key === "card");
+  if (!["new", "accepted", "pay_check"].includes(o.status)) return reply(`Нельзя: заказ ${STATUS_ADMIN[o.status]}`);
+  await sendToPoster(env, o, o.status === "accepted" && o.payment_key === "card");
   await saveOrderData(env, o);
   const text = orderText(o, true) + (who ? `
 <i>— ${esc(who)}</i>` : "");
@@ -379,6 +422,7 @@ async function deliverReceipt(env, id, send) {
     await tg(env, "editMessageText", { chat_id, message_id, text: orderText(o, true), parse_mode: "HTML",
       disable_web_page_preview: true, reply_markup: adminKb(o) });
   }
+  if (!o.poster_id) await sendToPoster(env, o);
   const { id: _id, user_id, status, created, ...data } = o;
   data.receipt_msgs = msgs;
   await env.DB.prepare("UPDATE orders SET data = ? WHERE id = ?").bind(JSON.stringify(data), id).run();
@@ -552,7 +596,8 @@ async function apiOrder(request, env, ctx) {
 
 async function dispatchOrder(env, o, rc = null) {
   o.receipt_msgs = [];
-  if (o.status === "new") await sendToPoster(env, o); // наличные — сразу на кассу; картой — после подтверждения оплаты
+  // на кассу сразу: наличные — как обычно, картой (чек приложен) — кассир сверяет деньги и принимает в Poster
+  if (o.status === "new" || o.status === "pay_check") await sendToPoster(env, o);
   for (const aid of adminIds(env)) {
     const m = await tg(env, "sendMessage", { chat_id: aid, text: orderText(o, true), parse_mode: "HTML",
       disable_web_page_preview: true, reply_markup: adminKb(o) });

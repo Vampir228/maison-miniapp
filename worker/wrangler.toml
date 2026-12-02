@@ -13,3 +13,7 @@ database_id = "2a64c500-8d21-4813-a830-40caca069b8b"
 
 [observability]
 enabled = true
+
+# раз в минуту: статусы заказов с кассы Poster
+[triggers]
+crons = ["* * * * *"]
