@@ -10,10 +10,12 @@
 //
 // Секреты (wrangler secret put): BOT_TOKEN, WEBHOOK_SECRET, ADMIN_IDS,
 //   CARD_NUMBER и CARD_HOLDER — карта для оплаты переводом (не заданы — оплата картой скрыта).
+//   POSTER_TOKEN (и необязательно POSTER_SPOT_ID) — заказы уходят на кассу Poster (см. src/poster.js).
 // Переменные (wrangler.toml): WEBAPP_URL — адрес страницы на GitHub Pages.
 
 import { HOTDOGS, TOPPINGS, PHONE, INSTAGRAM } from "./menu.js";
 import { t, normLang, STATUS_ADMIN } from "./texts.js";
+import { posterEnabled, posterSync, posterReport, posterCreateOrder } from "./poster.js";
 
 const INIT_DATA_TTL = 24 * 3600;
 
@@ -136,6 +138,9 @@ function orderText(o, forAdmin = false) {
   if (o.comment) p.push(`💬 ${esc(o.comment)}`);
   p.push("", o.items.map(e => "• " + lineText(e, lang)).join("\n"), "", `💰 <b>${t(lang, "total")}: ${fmt(o.total, lang)}</b>`);
   if (o.delivery) p.push(`<i>${t(lang, "delivery_note")}</i>`);
+  if (forAdmin && o.poster_id) p.push("", `🧾 Poster: онлайн-заказ <b>#${o.poster_id}</b> на кассе` +
+    (o.poster_missing ? ` · ⚠️ ${o.poster_missing} поз. добавить вручную (см. комментарий)` : ""));
+  if (forAdmin && o.poster_error) p.push("", `⚠️ Poster: ${esc(o.poster_error)} — внесите заказ на кассу вручную`);
   p.push("", `${t(lang, "status")}: <b>${forAdmin ? STATUS_ADMIN[o.status] : t(lang, "st_" + o.status)}</b>`);
   return p.join("\n");
 }
@@ -153,6 +158,25 @@ function adminKb(o) {
   ]] };
   if (o.status === "accepted") return { inline_keyboard: [[{ text: "🏁 Готов / передан курьеру", callback_data: `adm:done:${o.id}` }]] };
   return { inline_keyboard: [] };
+}
+
+async function saveOrderData(env, o) {
+  const { id, user_id, status, created, ...data } = o;
+  await env.DB.prepare("UPDATE orders SET data = ? WHERE id = ?").bind(JSON.stringify(data), id).run();
+}
+
+/** Отправляет заказ на кассу Poster (если подключён); результат пишет в o.poster_id / o.poster_error. */
+async function sendToPoster(env, o, paid = false) {
+  if (!posterEnabled(env) || o.poster_id) return;
+  try {
+    const r = await posterCreateOrder(env, o, { paid });
+    o.poster_id = r.id;
+    o.poster_missing = r.missing || 0;
+    delete o.poster_error;
+  } catch (e) {
+    console.error(`Poster, заказ №${o.id}:`, e.message);
+    o.poster_error = String(e.message).slice(0, 200);
+  }
 }
 
 async function loadOrder(env, id) {
@@ -193,6 +217,18 @@ async function handleUpdate(env, update) {
       const lang = await getLang(env, user);
       return tg(env, "sendPhoto", { chat_id, photo: `${env.WEBAPP_URL.replace(/\/$/, "")}/img/welcome.jpg`,
         parse_mode: "HTML", ...startView(env, user, lang) });
+    }
+    if (cmd === "/poster" && adminIds(env).includes(user.id)) {
+      if (!posterEnabled(env)) {
+        return tg(env, "sendMessage", { chat_id, parse_mode: "HTML", text:
+          "🧾 <b>Poster не подключён.</b>\n\nВ админке Poster: <b>Доступ → Интеграции</b> → токен «Личная интеграция». " +
+          "Затем на ПК в папке <code>cloud/worker</code>: <code>npx wrangler secret put POSTER_TOKEN</code> и вставьте токен." });
+      }
+      try {
+        return tg(env, "sendMessage", { chat_id, parse_mode: "HTML", text: posterReport(await posterSync(env)) });
+      } catch (e) {
+        return tg(env, "sendMessage", { chat_id, text: `⚠️ Poster не отвечает: ${e.message}` });
+      }
     }
     if (cmd === "/stats" && adminIds(env).includes(user.id)) {
       return tg(env, "sendMessage", { chat_id, parse_mode: "HTML", ...(await statsView(env, "today")) });
@@ -263,7 +299,12 @@ async function adminAction(env, cb) {
   const o = await loadOrder(env, Number(idStr));
   if (!o) return answer("Заказ не найден", true);
   if (!res.meta.changes) return answer(`Уже: ${STATUS_ADMIN[o.status]}`, true);
-  await answer(act.answer || STATUS_ADMIN[status]);
+  if (action === "rejected" && o.poster_id) await answer(`🚫 Отклонён. Отмените онлайн-заказ #${o.poster_id} на кассе Poster`, true);
+  else await answer(act.answer || STATUS_ADMIN[status]);
+  if (action === "paid" && posterEnabled(env) && !o.poster_id) {
+    await sendToPoster(env, o, true);
+    await saveOrderData(env, o);
+  }
 
   const who = esc(cb.from.first_name || "админ");
   const text = orderText(o, true) + `\n<i>— ${who}</i>`;
@@ -481,6 +522,7 @@ async function apiOrder(request, env, ctx) {
 
 async function dispatchOrder(env, o, rc = null) {
   o.receipt_msgs = [];
+  if (o.status === "new") await sendToPoster(env, o); // наличные — сразу на кассу; картой — после подтверждения оплаты
   for (const aid of adminIds(env)) {
     const m = await tg(env, "sendMessage", { chat_id: aid, text: orderText(o, true), parse_mode: "HTML",
       disable_web_page_preview: true, reply_markup: adminKb(o) });
@@ -598,6 +640,7 @@ async function setup(request, env) {
     const r = await tg(env, "setMyCommands", { scope: { type: "chat", chat_id: aid }, commands: [
       { command: "start", description: "Открыть MAISON" },
       { command: "stats", description: "📊 Статистика продаж" },
+      { command: "poster", description: "🧾 Poster: проверить меню" },
       { command: "lang", description: "Язык / Til" },
       { command: "contacts", description: "Контакты" },
     ] });
