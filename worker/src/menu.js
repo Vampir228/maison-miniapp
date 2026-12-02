@@ -1,6 +1,7 @@
 // Меню MAISON — French Hot Dogs. Цены в сумах. desc/name — русский, desc_uz/name_uz — узбекский.
 // Меняете цены здесь — после этого `npx wrangler deploy` (см. README).
 
+// Все позиции меню (хот-доги и напитки). cat: "hotdog" по умолчанию; poster — название в кассе Poster, если другое.
 export const HOTDOGS = {
   cheese: {
     name: "Cheese", price: 25000,
@@ -31,6 +32,27 @@ export const HOTDOGS = {
     name: "Classique", price: 12000,
     desc: "Сосиска, кетчуп и майонез. Без овощей",
     desc_uz: "Sosiska, ketchup va mayonez. Sabzavotlarsiz",
+  },
+  hunter: {
+    name: "Hunter", price: 25000, poster: ["Maison Hunter"],
+    desc: "", desc_uz: "",
+  },
+  // напитки: cat "drink", без топпингов (notop); name_uz — если название на узбекском другое
+  cola: {
+    cat: "drink", notop: true, name: "Coca-Cola 0,5", price: 10000, poster: ["Cola 0,5"],
+    desc: "Газированный напиток", desc_uz: "Gazlangan ichimlik",
+  },
+  fanta: {
+    cat: "drink", notop: true, name: "Fanta", price: 10000, poster: ["Fanta"],
+    desc: "Газированный напиток", desc_uz: "Gazlangan ichimlik",
+  },
+  fusetea: {
+    cat: "drink", notop: true, name: "Fuse Tea", price: 10000, poster: ["Fuse Tea"],
+    desc: "Холодный чай", desc_uz: "Sovuq choy",
+  },
+  water: {
+    cat: "drink", notop: true, name: "Вода без газа", name_uz: "Gazsiz suv", price: 5000, poster: ["Bez gaz"],
+    desc: "Питьевая вода", desc_uz: "Ichimlik suvi",
   },
 };
 

@@ -59,6 +59,7 @@ const fmt = (n, lang = "ru") => n.toLocaleString("ru-RU").replace(/[  ]/g, " 
 const unitPrice = (item, top) => HOTDOGS[item].price + top.reduce((s, k) => s + TOPPINGS[k].price, 0);
 const cartTotal = items => items.reduce((s, e) => s + unitPrice(e.item, e.top) * e.qty, 0);
 const topName = (k, lang) => TOPPINGS[k][lang === "uz" ? "name_uz" : "name"];
+const itemName = (k, lang) => (HOTDOGS[k] && ((lang === "uz" && HOTDOGS[k].name_uz) || HOTDOGS[k].name)) || k;
 const adminIds = env => (String(env.ADMIN_IDS || "").match(/-?\d+/g) || []).map(Number);
 const appUrl = (env, lang) => `${env.WEBAPP_URL.replace(/\/$/, "")}/?lang=${normLang(lang)}`;
 
@@ -116,7 +117,7 @@ async function setLang(env, userId, lang) {
 function lineText(e, lang) {
   const extra = e.top.length ? " + " + e.top.map(k => topName(k, lang).toLowerCase()).join(", ") : "";
   const price = unitPrice(e.item, e.top);
-  return `<b>${HOTDOGS[e.item].name}</b>${extra}\n    ${e.qty} × ${fmt(price, lang)} = <b>${fmt(price * e.qty, lang)}</b>`;
+  return `<b>${esc(itemName(e.item, lang))}</b>${extra}\n    ${e.qty} × ${fmt(price, lang)} = <b>${fmt(price * e.qty, lang)}</b>`;
 }
 
 function orderText(o, forAdmin = false) {
@@ -451,7 +452,8 @@ function cleanItems(raw, lang) {
   const items = [];
   for (const e of raw) {
     if (!e || typeof e !== "object" || !Object.hasOwn(HOTDOGS, e.item)) throw new ApiError(t(lang, "e_item"));
-    const top = [...new Set((Array.isArray(e.top) ? e.top : []).filter(k => Object.hasOwn(TOPPINGS, k)))].sort();
+    const top = HOTDOGS[e.item].notop ? []
+      : [...new Set((Array.isArray(e.top) ? e.top : []).filter(k => Object.hasOwn(TOPPINGS, k)))].sort();
     let qty = parseInt(e.qty, 10);
     qty = Number.isFinite(qty) ? Math.max(1, Math.min(50, qty)) : 1;
     const same = items.find(x => x.item === e.item && x.top.join() === top.join());
@@ -597,7 +599,7 @@ async function statsView(env, p) {
   else {
     L.push(`🧾 Заказов: <b>${n}</b>`, `💰 Выручка: <b>${fmt(revenue)}</b>`, `📈 Средний чек: ${fmt(Math.round(revenue / n))}`,
       `💵 Наличными: ${fmt(cash)}`, `💳 Картой: ${fmt(card)}`, `🚗 Доставка: ${deliv} · 🏃 Самовывоз: ${pickup}`,
-      "", `🌭 <b>Продано хот-догов: ${dogsTotal} шт</b>`);
+      "", `🌭 <b>Продано позиций: ${dogsTotal} шт</b>`);
     for (const [k, x] of Object.entries(dogs).sort((a, b) => b[1].qty - a[1].qty)) {
       const pct = Math.round(x.qty * 100 / dogsTotal);
       L.push(`• ${esc(HOTDOGS[k]?.name || k)} — <b>${x.qty} шт</b> (${pct}%) · ${fmt(x.sum)}`);

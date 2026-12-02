@@ -67,7 +67,8 @@ export async function posterSync(env) {
   const dogs = {};
   for (const [key, h] of Object.entries(HOTDOGS)) {
     const n = norm(h.name);
-    const exact = named.filter(([pn]) => pn === n).map(([, p]) => p);
+    const aliases = [h.name, ...(h.poster || [])].map(norm);
+    const exact = named.filter(([pn]) => aliases.includes(pn)).map(([, p]) => p);
     const part = named.filter(([pn]) => hasWord(pn, n)).map(([, p]) => p)
       .sort((a, b) => a.product_name.length - b.product_name.length);
     const p = exact[0] || part[0];
@@ -106,7 +107,10 @@ export async function posterNames(env) {
   const products = (await call(env, "menu.getProducts")).filter(p => String(p.hidden ?? "0") !== "1");
   return products.map(p => ({
     name: p.product_name,
+    id: Number(p.product_id),
     category: p.category_name || "",
+    price: (p.spots || []).map(x => Math.round(Number(x.price) / 100)),
+    photo: p.photo_origin || p.photo || "",
     mods: (p.group_modifications || []).flatMap(g => (g.modifications || []).map(m => `${g.name || "группа"}: ${m.name}`)),
     variants: (p.modifications || []).map(m => m.modificator_name || m.name || ""),
   }));
@@ -116,7 +120,7 @@ export async function posterNames(env) {
 export function posterReport(map) {
   const fmt = n => (n == null ? "?" : n.toLocaleString("ru-RU").replace(/[  ]/g, " "));
   const L = [`🧾 <b>Poster</b> — заведение #${map.spotId}` +
-    (map.spots.length > 1 ? ` (всего ${map.spots.length}: ${map.spots.map(s => `#${s.id} ${s.name}`).join(", ")})` : ""), "", "<b>Хот-доги</b>"];
+    (map.spots.length > 1 ? ` (всего ${map.spots.length}: ${map.spots.map(s => `#${s.id} ${s.name}`).join(", ")})` : ""), "", "<b>Меню</b>"];
   for (const [key, h] of Object.entries(HOTDOGS)) {
     const d = map.dogs[key];
     if (!d) { L.push(`❌ ${h.name} — нет в меню Poster`); continue; }

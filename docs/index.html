@@ -44,6 +44,7 @@
   .plus{width:32px;height:32px;border-radius:50%;background:var(--green);color:#fff;font-size:20px;line-height:32px;text-align:center}
   .card .incart{font-size:11px;font-weight:600;color:var(--green-2)}
   .section-t{padding:8px 16px 0;font-size:13px;color:var(--muted)}
+  .cat-h{grid-column:1/-1;font-family:"Playfair Display",serif;font-weight:700;font-size:22px;color:var(--green);padding:10px 2px 0}
   .tops-note{margin:4px 16px 0;padding:12px 14px;border-radius:14px;background:var(--paper);border:1px dashed var(--line);font-size:13px;color:var(--muted)}
 
   /* нижний лист с выбором */
@@ -219,6 +220,7 @@ const I18N = {
   ru: {
     tab_menu: "Меню", tab_cart: "Корзина", tab_orders: "Заказы", sum: "сум",
     tops_note: "<b>Топпинги</b> по {p}: {list}. Добавляются в карточке хот-дога.",
+    cat_hotdog: "Хот-доги", cat_drink: "Напитки",
     in_cart: "В корзине: {n}", toppings: "Топпинги", add: "В корзину · {s}", added: "✅ {name} × {n} в корзине",
     cart_empty: "Корзина пуста", open_menu: "Открыть меню", no_tops: "без топпингов", edit_tops: "✏️ изменить топпинги", save: "Сохранить · {s}", saved: "✅ Изменения сохранены", remove: "Убрать из корзины", total: "Итого", add_more: "+ Добавить ещё",
     f_name: "Имя", ph_name: "Как к вам обращаться?", f_phone: "Телефон", from_tg: "Из Telegram",
@@ -252,6 +254,7 @@ const I18N = {
   uz: {
     tab_menu: "Menyu", tab_cart: "Savat", tab_orders: "Buyurtmalar", sum: "so'm",
     tops_note: "<b>Toppinglar</b> har biri {p}: {list}. Hot-dog kartasida qo'shiladi.",
+    cat_hotdog: "Hot-doglar", cat_drink: "Ichimliklar",
     in_cart: "Savatda: {n}", toppings: "Toppinglar", add: "Savatga · {s}", added: "✅ {name} × {n} savatda",
     cart_empty: "Savat bo'sh", open_menu: "Menyuni ochish", no_tops: "toppingsiz", edit_tops: "✏️ toppinglarni o'zgartirish", save: "Saqlash · {s}", saved: "✅ O'zgarishlar saqlandi", remove: "Savatdan olib tashlash", total: "Jami", add_more: "+ Yana qo'shish",
     f_name: "Ism", ph_name: "Sizga qanday murojaat qilaylik?", f_phone: "Telefon", from_tg: "Telegramdan",
@@ -297,6 +300,7 @@ const L = (key, vars = {}) => (I18N[lang][key] || I18N.ru[key] || key).replace(/
 const fmt = n => n.toLocaleString("ru-RU").replace(/ /g, " ") + " " + L("sum");
 const desc = h => (lang === "uz" && h.desc_uz) || h.desc;
 const tname = k => (lang === "uz" && TOP[k].name_uz) || TOP[k].name;
+const dname = h => (lang === "uz" && h.name_uz) || h.name;
 
 function applyStatic() {
   document.documentElement.lang = lang;
@@ -353,15 +357,23 @@ async function api(path, opts = {}) {
 
 // ---------- меню ----------
 function renderMenu() {
-  $("grid").innerHTML = MENU.hotdogs.map(h => {
-    const n = cart.filter(e => e.item === h.key).reduce((s, e) => s + e.qty, 0);
-    return `<button class="card" data-key="${h.key}">
-      <img src="${h.img}" alt="${esc(h.name)}" loading="lazy">
-      <div class="b"><h3>${esc(h.name)}</h3><div class="d">${esc(desc(h))}</div>
-      ${n ? `<div class="incart">${L("in_cart", {n})}</div>` : ""}
-      <div class="row"><span class="price">${fmt(h.price)}</span><span class="plus">+</span></div></div></button>`;
+  const cats = [["hotdog", L("cat_hotdog")], ["drink", L("cat_drink")]];
+  $("grid").innerHTML = cats.map(([c, title]) => {
+    const list = MENU.hotdogs.filter(h => (h.cat || "hotdog") === c);
+    return list.length ? `<div class="cat-h">${esc(title)}</div>` + list.map(itemCardHtml).join("") : "";
   }).join("");
   $("grid").querySelectorAll(".card").forEach(c => c.onclick = () => openSheet(c.dataset.key));
+  menuFooter();
+}
+function itemCardHtml(h) {
+    const n = cart.filter(e => e.item === h.key).reduce((s, e) => s + e.qty, 0);
+    return `<button class="card" data-key="${h.key}">
+      <img src="${h.img}" alt="${esc(dname(h))}" loading="lazy">
+      <div class="b"><h3>${esc(dname(h))}</h3><div class="d">${esc(desc(h))}</div>
+      ${n ? `<div class="incart">${L("in_cart", {n})}</div>` : ""}
+      <div class="row"><span class="price">${fmt(h.price)}</span><span class="plus">+</span></div></div></button>`;
+}
+function menuFooter() {
   const tp = MENU.toppings;
   $("topsNote").innerHTML = tp.length ? L("tops_note", {p: fmt(tp[0].price), list: tp.map(t => esc(tname(t.key).toLowerCase())).join(", ")}) : "";
   $("contacts").innerHTML = `📞 <a href="tel:${MENU.phone.replace(/\s/g, "")}">${esc(MENU.phone)}</a> · ` +
@@ -386,10 +398,10 @@ $("veil").onclick = closeSheet;
 function renderSheet() {
   const s = sheetState, h = DOG[s.item];
   $("sheet").innerHTML = `<div style="position:relative"><img src="${h.img}" alt=""><button class="x" id="sx">✕</button></div>
-    <div class="in"><h2>${esc(h.name)}</h2><div class="d">${esc(desc(h))}</div>
-    <div class="section-t" style="padding:0 0 4px">${L("toppings")}</div>
+    <div class="in"><h2>${esc(dname(h))}</h2><div class="d">${esc(desc(h))}</div>
+    ${h.notop ? "" : `<div class="section-t" style="padding:0 0 4px">${L("toppings")}</div>
     ${MENU.toppings.map(t => `<button class="opt ${s.top.includes(t.key) ? "on" : ""}" data-t="${t.key}">
-      <span><span class="chk"></span>${esc(tname(t.key))}</span><span class="p">+${fmt(t.price)}</span></button>`).join("")}
+      <span><span class="chk"></span>${esc(tname(t.key))}</span><span class="p">+${fmt(t.price)}</span></button>`).join("")}`}
     <div class="foot"><div class="qty"><button id="qm">−</button><b>${s.qty}</b><button id="qp">+</button></div>
     <span class="price" style="font-size:18px">${fmt(unit(s) * s.qty)}</span></div>
     ${inTg ? "" : `<br><button class="btn" id="sAdd">${sheetBtn()}</button>`}
@@ -422,7 +434,7 @@ function addFromSheet() {
   if (same) same.qty = Math.min(50, same.qty + s.qty); else cart.push({item: s.item, qty: s.qty, top});
   saveCart();
   try { tg.HapticFeedback.notificationOccurred("success"); } catch (e) {}
-  toast(L("added", {name: DOG[s.item].name, n: s.qty}));
+  toast(L("added", {name: dname(DOG[s.item]), n: s.qty}));
   closeSheet(); renderAll();
 }
 
@@ -435,9 +447,9 @@ function renderCart() {
   }
   $("v-cart").innerHTML = `<div class="box">${cart.map((e, i) => {
     const h = DOG[e.item];
-    return `<div class="li"><img src="${h.img}" alt="" class="ed" data-e="${i}"><div class="t ed" data-e="${i}"><b>${esc(h.name)}</b>
-      <small>${e.top.length ? "+ " + e.top.map(t => esc(tname(t).toLowerCase())).join(", ") : L("no_tops")}</small>
-      <small class="edit">${L("edit_tops")}</small>
+    return `<div class="li"><img src="${h.img}" alt="" class="ed" data-e="${i}"><div class="t ed" data-e="${i}"><b>${esc(dname(h))}</b>
+      ${h.notop ? "" : `<small>${e.top.length ? "+ " + e.top.map(t => esc(tname(t).toLowerCase())).join(", ") : L("no_tops")}</small>`}
+      ${h.notop ? "" : `<small class="edit">${L("edit_tops")}</small>`}
       <small class="price">${fmt(unit(e) * e.qty)}</small></div>
       <div class="qty"><button data-i="${i}" data-d="-1">−</button><b>${e.qty}</b><button data-i="${i}" data-d="1">+</button></div></div>`;
   }).join("")}<div class="sum"><span>${L("total")}</span><span>${fmt(total())}</span></div></div>
@@ -453,7 +465,7 @@ function renderCart() {
 // ---------- оформление ----------
 function renderCheckout() {
   $("coSummary").innerHTML = cart.map(e => `<div class="li" style="padding:8px 0"><div class="t">
-    <b>${esc(DOG[e.item].name)}</b> × ${e.qty}<small>${e.top.map(t => esc(tname(t).toLowerCase())).join(", ")}</small></div>
+    <b>${esc(dname(DOG[e.item]))}</b> × ${e.qty}<small>${e.top.map(t => esc(tname(t).toLowerCase())).join(", ")}</small></div>
     <span>${fmt(unit(e) * e.qty)}</span></div>`).join("") +
     `<div class="sum"><span>${L("total")}</span><span>${fmt(total())}</span></div>` +
     (form.delivery ? `<small style="color:var(--muted)">${L("delivery_note")}</small><div style="height:8px"></div>` : "");
@@ -643,7 +655,7 @@ async function renderOrders() {
   try {
     const {orders} = await api("/api/orders");
     if (view !== "orders") return;
-    const itemLine = i => `${esc(DOG[i.item] ? DOG[i.item].name : i.item)} × ${i.qty}` +
+    const itemLine = i => `${esc(DOG[i.item] ? dname(DOG[i.item]) : i.item)} × ${i.qty}` +
       (i.top.length ? " (+" + i.top.filter(t => TOP[t]).map(t => esc(tname(t).toLowerCase())).join(", ") + ")" : "");
     $("v-orders").innerHTML = orders.length ? `<div class="box">${orders.map(o => `<div class="ord">
       <div class="h"><span>№${o.id}</span><span>${fmt(o.total)}</span></div>
