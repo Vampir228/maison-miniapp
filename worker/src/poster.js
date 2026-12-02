@@ -219,8 +219,20 @@ const itemsText = items => items.map(e => `${HOTDOGS[e.item]?.name || e.item}` +
  * Чек сразу в списке «Заказы» на кассе (POST /api/orders), ждёт подтверждения кассира (autoAccept: false).
  * Цены здесь — в сумах (не в тийинах), модификаторы — массив {id, count}.
  */
-async function createCheck(env, map, o, products, comment) {
-  const client = { firstName: o.name || "", phone: o.phone || "" };
+async function findClientId(env, phone) {
+  const digits = String(phone || "").replace(/\D/g, "");
+  if (!digits) return null;
+  try {
+    const list = await call(env, "clients.getClients", { params: { phone: digits, num: 5 } });
+    const c = (list || []).find(c => String(c.phone_number || c.phone || "").replace(/\D/g, "").endsWith(digits.slice(-9)));
+    return c ? Number(c.client_id) : null;
+  } catch (e) { console.warn("Poster clients.getClients:", e.message); return null; }
+}
+
+async function createCheck(env, map, o, products, comment, { noClient = false } = {}) {
+  // клиент уже есть в Poster (тот же телефон) — привязываем по id, иначе Poster ругается на дубль (код 99)
+  const clientId = noClient ? null : await findClientId(env, o.phone);
+  const client = clientId ? { id: clientId } : { firstName: o.name || "", phone: o.phone || "" };
   if (o.delivery) {
     client.address = { street: o.address || "" };
     if (o.location) {
@@ -232,8 +244,8 @@ async function createCheck(env, map, o, products, comment) {
     spotId: map.spotId,
     serviceMode: o.delivery ? 3 : 2,
     autoAccept: String(env.POSTER_AUTO_ACCEPT || "") === "1",
-    client,
-    comment,
+    ...(noClient ? {} : { client }),
+    comment: `${comment}. Клиент: ${o.name || ""} ${o.phone || ""}` + (o.delivery && o.address ? `, адрес: ${o.address}` : ""),
     products: products.map(p => {
       const line = { id: p.product_id, count: p.count };
       if (p.modification) line.modification = JSON.parse(p.modification).map(x => ({ id: x.m, count: x.a }));
@@ -241,7 +253,24 @@ async function createCheck(env, map, o, products, comment) {
       return line;
     }),
   };
-  const resp = await call(env, "orders", { body });
+  if (o.delivery) {
+    // для доставки Poster требует блок delivery; время — через 40 минут (часовой пояс Ташкента, UTC+5)
+    const time = new Date(Date.now() + 5 * 3600e3 + 40 * 60e3).toISOString().slice(0, 19).replace("T", " ");
+    body.delivery = { deliveryPrice: 0, processingStatus: 10, time };
+  }
+  let resp;
+  try {
+    resp = await call(env, "orders", { body });
+  } catch (e) {
+    if (!o.delivery || !/deliver/i.test(e.message)) throw e;
+    // касса не приняла доставку — создаём навынос, адрес крупно в комментарии
+    console.warn(`Poster чек-доставка, заказ №${o.id}:`, e.message, "— создаю навынос");
+    delete body.delivery;
+    body.serviceMode = 2;
+    body.comment = `ДОСТАВКА: ${o.address || ""}` + (o.location ? ` (https://maps.google.com/?q=${o.location[0]},${o.location[1]})` : "") +
+      ". " + body.comment;
+    resp = await call(env, "orders", { body });
+  }
   return Number(resp.id || resp.transaction_id);
 }
 
@@ -259,13 +288,17 @@ export async function posterCreateOrder(env, o, opts = {}) {
     try {
       return { id: await createCheck(env, map, o, products, comment), kind: "check", missing: missing.length };
     } catch (e) {
+      console.warn(`Poster чек, заказ №${o.id}:`, e.message);
+      let last = e;
       if (e.code === 99) {
-        try {
-          return { id: await createCheck(env, map, o, collapseLines(products), comment + ". СОСТАВ: " + itemsText(o.items)),
-            kind: "check", missing: missing.length };
-        } catch (e2) { console.warn(`Poster чек, заказ №${o.id}:`, e2.message); }
-      } else if (opts.checkOnly) throw e;
-      else console.warn(`Poster чек, заказ №${o.id}:`, e.message, "— отправляю онлайн-заказом");
+        // дубль: без клиента (имя и телефон — в комментарии), потом ещё и товары одной строкой
+        for (const [lines, extra] of [[products, ""], [collapseLines(products), ". СОСТАВ: " + itemsText(o.items)]]) {
+          try {
+            return { id: await createCheck(env, map, o, lines, comment + extra, { noClient: true }), kind: "check", missing: missing.length };
+          } catch (e2) { last = e2; console.warn(`Poster чек (повтор), заказ №${o.id}:`, e2.message); }
+        }
+      }
+      if (opts.checkOnly || String(env.POSTER_FALLBACK || "") !== "incoming") throw new Error(`чек не создан: ${last.message}`);
     }
   }
   return { ...(await createIncoming(env, map, o, products, missing, opts)), kind: "incoming" };
