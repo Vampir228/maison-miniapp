@@ -148,6 +148,14 @@ function orderText(o, forAdmin = false) {
 }
 
 function adminKb(o) {
+  const kb = adminKbBase(o);
+  if (o.poster_error && !o.poster_id && ["new", "accepted"].includes(o.status)) {
+    kb.inline_keyboard.push([{ text: "🔁 Отправить в Poster ещё раз", callback_data: `adm:poster:${o.id}` }]);
+  }
+  return kb;
+}
+
+function adminKbBase(o) {
   const reject = { text: "🚫 Отклонить заказ", callback_data: `adm:rejected:${o.id}` };
   if (o.status === "pay_wait") return { inline_keyboard: [
     [{ text: "✅ Деньги пришли — принять", callback_data: `adm:paid:${o.id}` }], [reject]] };
@@ -226,6 +234,8 @@ async function handleUpdate(env, update) {
           "🧾 <b>Poster не подключён.</b>\n\nВ админке Poster: <b>Доступ → Интеграции</b> → токен «Личная интеграция». " +
           "Затем на ПК в папке <code>cloud/worker</code>: <code>npx wrangler secret put POSTER_TOKEN</code> и вставьте токен." });
       }
+      const n = Number(text.split(/\s+/)[1]);
+      if (n) return posterRetry(env, n, m => tg(env, "sendMessage", { chat_id, text: m }), user.first_name);
       try {
         return tg(env, "sendMessage", { chat_id, parse_mode: "HTML", text: posterReport(await posterSync(env)) });
       } catch (e) {
@@ -291,6 +301,7 @@ async function adminAction(env, cb) {
   const answer = (text, alert = false) => tg(env, "answerCallbackQuery", { callback_query_id: cb.id, text, show_alert: alert });
   if (!adminIds(env).includes(cb.from.id)) return answer("Нет доступа", true);
   const [, action, idStr] = cb.data.split(":");
+  if (action === "poster") return posterRetry(env, Number(idStr), m => answer(m, true), cb.from.first_name);
   const act = Object.hasOwn(ADMIN_ACTIONS, action) ? ADMIN_ACTIONS[action] : null;
   if (!act) return answer("Неизвестное действие", true);
   const status = act.to, allowedFrom = act.from;
@@ -319,6 +330,22 @@ async function adminAction(env, cb) {
     ? t(lang, o.delivery ? "done_delivery" : "done_pickup", { id: o.id })
     : t(lang, ["paid", "nopay"].includes(action) ? action : status, { id: o.id, phone: PHONE });
   await tg(env, "sendMessage", { chat_id: o.user_id, text: notice });
+}
+
+/** Повторная отправка заказа на кассу (кнопка у админа или /poster N). */
+async function posterRetry(env, id, reply, who = "") {
+  const o = await loadOrder(env, id);
+  if (!o) return reply("Заказ не найден");
+  if (o.poster_id) return reply(`Уже на кассе: онлайн-заказ #${o.poster_id}`);
+  if (!["new", "accepted"].includes(o.status)) return reply(`Нельзя: заказ ${STATUS_ADMIN[o.status]}`);
+  await sendToPoster(env, o, o.payment_key === "card");
+  await saveOrderData(env, o);
+  const text = orderText(o, true) + (who ? `
+<i>— ${esc(who)}</i>` : "");
+  for (const [chat_id, message_id] of o.admin_msgs || []) {
+    await tg(env, "editMessageText", { chat_id, message_id, text, parse_mode: "HTML", reply_markup: adminKb(o) });
+  }
+  return reply(o.poster_id ? `🧾 Отправлено: онлайн-заказ #${o.poster_id} на кассе` : `⚠️ Снова ошибка: ${o.poster_error}`);
 }
 
 // ---------- чеки об оплате ----------

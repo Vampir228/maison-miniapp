@@ -13,6 +13,9 @@ import { HOTDOGS, TOPPINGS } from "./menu.js";
 
 const API = "https://joinposter.com/api/";
 const MAP_TTL_MS = 6 * 3600 * 1000;
+// Коды ошибок Poster: https://dev.joinposter.com/docs/v3/web/errors
+const ERRORS = { 11: "неверный токен", 20: "у токена нет прав на этот метод", 32: "ID не существует", 37: "неправильный номер телефона",
+  54: "доступ запрещён", 99: "дублирование", 400: "неверный формат запроса", 700: "ограничение тарифа" };
 // Упаковка, которая бесплатно добавляется к каждому заказу на кассе (название товара в Poster)
 const PACKAGING = ["kraft paket", "крафт пакет"];
 
@@ -34,7 +37,14 @@ async function call(env, method, { params = {}, body } = {}) {
   });
   let data;
   try { data = await r.json(); } catch { throw new Error(`${method}: HTTP ${r.status}`); }
-  if (data && data.error) throw new Error(`${method}: ${data.error.message || JSON.stringify(data.error)} (код ${data.error.code})`);
+  if (data && data.error) {
+    // Poster отвечает то {error:{code,message}}, то {error:99, message:"..."}
+    const code = typeof data.error === "object" ? data.error.code : data.error;
+    const msg = (typeof data.error === "object" && data.error.message) || data.message || ERRORS[code] || "ошибка";
+    const err = new Error(`${method}: ${msg} (код ${code})`);
+    err.code = Number(code);
+    throw err;
+  }
   if (!data || !("response" in data)) throw new Error(`${method}: неожиданный ответ`);
   return data.response;
 }
@@ -163,8 +173,32 @@ function buildProducts(map, items) {
     // модификаторы тех. карты — JSON-строка, отсортированная по «m» (требование Poster)
     if (mods.length) line.modification = JSON.stringify(mods.sort((a, b) => a.m - b.m));
   }
-  return { products, missing };
+  return { products: mergeLines(products), missing };
 }
+
+/** Одинаковые товары (с теми же модификаторами) — одной строкой: Poster не принимает дубли (код 99). */
+function mergeLines(products) {
+  const out = new Map();
+  for (const p of products) {
+    const k = `${p.product_id}|${p.modification || ""}|${p.price ?? ""}`;
+    if (out.has(k)) out.get(k).count += p.count;
+    else out.set(k, { ...p });
+  }
+  return [...out.values()];
+}
+
+/** Запасной вариант: каждый товар одной строкой, без модификаторов (состав — в комментарии). */
+function collapseLines(products) {
+  const out = new Map();
+  for (const p of products) {
+    if (out.has(p.product_id)) out.get(p.product_id).count += p.count;
+    else { const { modification, ...rest } = p; out.set(p.product_id, rest); }
+  }
+  return [...out.values()];
+}
+
+const itemsText = items => items.map(e => `${HOTDOGS[e.item]?.name || e.item}` +
+  (e.top.length ? " + " + e.top.map(k => TOPPINGS[k]?.name || k).join(", ") : "") + ` ×${e.qty}`).join("; ");
 
 /** Создаёт онлайн-заказ на кассе. Возвращает { id } или бросает ошибку с понятным текстом. */
 export async function posterCreateOrder(env, o, { paid = false } = {}) {
@@ -193,6 +227,22 @@ export async function posterCreateOrder(env, o, { paid = false } = {}) {
     }
     body.client_address = addr;
   }
-  const resp = await call(env, "incomingOrders.createIncomingOrder", { body });
+  let resp;
+  try {
+    resp = await call(env, "incomingOrders.createIncomingOrder", { body });
+  } catch (e) {
+    if (e.code !== 99) throw e;
+    // «дублирование»: шлём упрощённо — товар одной строкой, состав заказа текстом
+    console.warn(`Poster 99, заказ №${o.id}: повтор в упрощённом виде`);
+    body.products = collapseLines(products);
+    body.comment += ". СОСТАВ: " + itemsText(o.items);
+    try {
+      resp = await call(env, "incomingOrders.createIncomingOrder", { body });
+    } catch (e2) {
+      if (e2.code !== 99) throw e2;
+      delete body.first_name; // возможно, дубль клиента в базе Poster — только телефон
+      resp = await call(env, "incomingOrders.createIncomingOrder", { body });
+    }
+  }
   return { id: Number(resp.incoming_order_id), missing: missing.length };
 }
