@@ -15,7 +15,7 @@
 
 import { HOTDOGS, TOPPINGS, PHONE, INSTAGRAM } from "./menu.js";
 import { t, normLang, STATUS_ADMIN } from "./texts.js";
-import { posterEnabled, posterSync, posterReport, posterCreateOrder } from "./poster.js";
+import { posterEnabled, posterSync, posterReport, posterCreateOrder, posterNames } from "./poster.js";
 
 const INIT_DATA_TTL = 24 * 3600;
 
@@ -25,6 +25,7 @@ export default {
     try {
       if (url.pathname === "/tg-webhook" && request.method === "POST") return await webhook(request, env, ctx);
       if (url.pathname === "/setup" && request.method === "POST") return await setup(request, env);
+      if (url.pathname === "/poster-check" && request.method === "POST") return await posterCheck(request, env);
       if (url.pathname.startsWith("/api/")) {
         if (request.method === "OPTIONS") return cors(env, new Response(null, { status: 204 }));
         return cors(env, await api(url.pathname, request, env, ctx, url));
@@ -614,6 +615,19 @@ async function statsView(env, p) {
   const btn = k => ({ text: (k === p ? "• " : "") + PERIODS[k], callback_data: `st:${k}` });
   return { text: L.join("\n"), reply_markup: { inline_keyboard: [
     [btn("today"), btn("yesterday"), btn("week")], [btn("month"), btn("all")]] } };
+}
+
+// ---------- проверка Poster (тот же секрет, что у /setup) ----------
+async function posterCheck(request, env) {
+  if (!safeEqual(request.headers.get("X-Setup-Secret"), env.WEBHOOK_SECRET)) return new Response("forbidden", { status: 403 });
+  if (!posterEnabled(env)) return json({ ok: false, error: "POSTER_TOKEN не задан" });
+  try {
+    const report = posterReport(await posterSync(env)).replace(/<[^>]+>/g, "");
+    const names = new URL(request.url).searchParams.has("names") ? await posterNames(env) : undefined;
+    return json({ ok: true, report, names });
+  } catch (e) {
+    return json({ ok: false, error: e.message });
+  }
 }
 
 // ---------- первичная настройка ----------

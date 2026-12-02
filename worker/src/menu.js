@@ -34,11 +34,12 @@ export const HOTDOGS = {
   },
 };
 
+// poster — как топпинг называется в меню кассы Poster, если не так, как в боте
 export const TOPPINGS = {
-  sausage: { name: "Сосиска", name_uz: "Sosiska", price: 5000 },
-  squash: { name: "Кабачковая икра", name_uz: "Qovoqcha ikrasi", price: 5000 },
+  sausage: { name: "Сосиска", name_uz: "Sosiska", price: 5000, poster: ["sosiska kanadskaya"] },
+  squash: { name: "Кабачковая икра", name_uz: "Qovoqcha ikrasi", price: 5000, poster: ["ikra"] },
   cheese_sauce: { name: "Сырный соус", name_uz: "Pishloqli sous", price: 5000 },
-  corn: { name: "Кукуруза", name_uz: "Makkajo'xori", price: 5000 },
+  corn: { name: "Кукуруза", name_uz: "Makkajo'xori", price: 5000, poster: ["kukuruza"] },
   bbq: { name: "Соус барбекю", name_uz: "Barbekyu sousi", price: 5000 },
 };
 

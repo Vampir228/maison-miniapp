@@ -17,6 +17,7 @@ const MAP_TTL_MS = 6 * 3600 * 1000;
 export const posterEnabled = env => !!String(env.POSTER_TOKEN || "").trim();
 
 const norm = s => String(s ?? "").toLowerCase().replace(/ё/g, "е").replace(/[\s\-]+/g, " ").trim();
+const topNames = tp => [tp.name, tp.name_uz, ...(tp.poster || [])].map(norm);
 const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const hasWord = (hay, word) => new RegExp(`(^|[^\\p{L}\\p{N}])${escRe(word)}($|[^\\p{L}\\p{N}])`, "u").test(hay);
 
@@ -77,7 +78,7 @@ export async function posterSync(env) {
       for (const m of g.modifications || []) {
         const mn = norm(m.name);
         for (const [tk, tp] of Object.entries(TOPPINGS)) {
-          if (!mods[tk] && (mn.includes(norm(tp.name)) || mn.includes(norm(tp.name_uz)))) mods[tk] = Number(m.dish_modification_id);
+          if (!mods[tk] && topNames(tp).some(n => mn.includes(n))) mods[tk] = Number(m.dish_modification_id);
         }
       }
     }
@@ -85,7 +86,7 @@ export async function posterSync(env) {
   }
   const toppings = {};
   for (const [tk, tp] of Object.entries(TOPPINGS)) {
-    const p = named.find(([pn]) => pn === norm(tp.name) || pn === norm(tp.name_uz));
+    const p = named.find(([pn]) => topNames(tp).includes(pn));
     if (p) toppings[tk] = { id: Number(p[1].product_id), name: p[1].product_name, price: priceAt(p[1]) };
   }
   const map = { spotId, spots, dogs, toppings, synced: Date.now() };
@@ -98,6 +99,17 @@ async function posterMap(env) {
   const row = await (await kv(env)).prepare("SELECT value, updated FROM kv WHERE key = 'poster_map'").first();
   if (row && Date.now() - row.updated < MAP_TTL_MS) return JSON.parse(row.value);
   return posterSync(env);
+}
+
+/** Названия товаров и модификаторов в Poster — чтобы понять, как там называются топпинги. */
+export async function posterNames(env) {
+  const products = (await call(env, "menu.getProducts")).filter(p => String(p.hidden ?? "0") !== "1");
+  return products.map(p => ({
+    name: p.product_name,
+    category: p.category_name || "",
+    mods: (p.group_modifications || []).flatMap(g => (g.modifications || []).map(m => `${g.name || "группа"}: ${m.name}`)),
+    variants: (p.modifications || []).map(m => m.modificator_name || m.name || ""),
+  }));
 }
 
 /** Отчёт для админа: что из меню бота нашлось в Poster и совпадают ли цены. */
