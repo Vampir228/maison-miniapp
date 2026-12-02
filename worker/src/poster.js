@@ -13,6 +13,8 @@ import { HOTDOGS, TOPPINGS } from "./menu.js";
 
 const API = "https://joinposter.com/api/";
 const MAP_TTL_MS = 6 * 3600 * 1000;
+// Упаковка, которая бесплатно добавляется к каждому заказу на кассе (название товара в Poster)
+const PACKAGING = ["kraft paket", "крафт пакет"];
 
 export const posterEnabled = env => !!String(env.POSTER_TOKEN || "").trim();
 
@@ -90,7 +92,9 @@ export async function posterSync(env) {
     const p = named.find(([pn]) => topNames(tp).includes(pn));
     if (p) toppings[tk] = { id: Number(p[1].product_id), name: p[1].product_name, price: priceAt(p[1]) };
   }
-  const map = { spotId, spots, dogs, toppings, synced: Date.now() };
+  const pack = named.find(([pn]) => PACKAGING.includes(pn));
+  const packaging = pack ? { id: Number(pack[1].product_id), name: pack[1].product_name } : null;
+  const map = { spotId, spots, dogs, toppings, packaging, synced: Date.now() };
   await (await kv(env)).prepare("INSERT INTO kv (key, value, updated) VALUES ('poster_map', ?, ?) " +
     "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated = excluded.updated").bind(JSON.stringify(map), map.synced).run();
   return map;
@@ -134,6 +138,7 @@ export function posterReport(map) {
     else if (map.toppings[tk]) L.push(`✅ ${tp.name} — отдельный товар «${map.toppings[tk].name}»`);
     else L.push(`⚠️ ${tp.name} — не найден, будет в комментарии к заказу`);
   }
+  L.push("", map.packaging ? `📦 К каждому заказу бесплатно: «${map.packaging.name}»` : "⚠️ Крафт-пакет не найден в Poster — к заказам не добавляется");
   L.push("", "<i>Совпадение ищется по названию. Переименуйте товар в Poster так же, как в боте, и нажмите /poster ещё раз.</i>");
   return L.join("\n");
 }
@@ -166,6 +171,7 @@ export async function posterCreateOrder(env, o, { paid = false } = {}) {
   const map = await posterMap(env);
   const { products, missing } = buildProducts(map, o.items);
   if (!products.length) throw new Error("ни одна позиция не найдена в меню Poster — проверьте /poster");
+  if (map.packaging) products.push({ product_id: map.packaging.id, count: 1, price: 0 }); // крафт-пакет — бесплатно
   const comment = [`Telegram-бот, заказ №${o.id}`,
     paid ? "ОПЛАЧЕНО переводом на карту (проверено менеджером)" : "Оплата наличными"];
   if (o.comment) comment.push(`Комментарий: ${o.comment}`);
